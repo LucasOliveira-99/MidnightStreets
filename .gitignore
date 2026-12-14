@@ -1,0 +1,18 @@
+# Compilação do .NET
+[Bb]in/
+[Oo]bj/
+TestResults/
+
+# Configurações locais de IDE
+.vs/
+.idea/
+*.user
+*.suo
+*.rsuser
+
+# Equipe
+
+decisions.md
+progress.md
+AGENTS.md
+PLANEJAMENTO.md
