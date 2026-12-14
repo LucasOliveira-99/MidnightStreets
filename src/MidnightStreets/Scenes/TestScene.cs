@@ -1,4 +1,5 @@
 using MidnightStreets.Core;
+using MidnightStreets.Vehicles;
 using Raylib_cs;
 
 namespace MidnightStreets.Scenes;
@@ -7,17 +8,26 @@ internal sealed class TestScene : GameScene
 {
     private const int StripeSpacing = 160;
     private const float PixelsPerSecond = 240f;
+    private const float PixelsPerMeter = 20f;
     private static readonly Color Midnight = new(12, 14, 28, 255);
     private static readonly Color Cyan = new(86, 235, 241, 255);
     private static readonly Color Pink = new(255, 95, 153, 255);
     private static readonly Color White = new(240, 243, 255, 255);
 
+    private readonly TestCar car = new();
+    private readonly GameWorld world;
     private double elapsedSeconds;
     private float lastDeltaSeconds;
     private float stripeOffset;
 
+    public TestScene()
+    {
+        world = new GameWorld(car);
+    }
+
     public override void Update(float deltaSeconds)
     {
+        world.Update(deltaSeconds);
         lastDeltaSeconds = deltaSeconds;
         elapsedSeconds += deltaSeconds;
         stripeOffset = (stripeOffset + PixelsPerSecond * deltaSeconds) % StripeSpacing;
@@ -36,10 +46,15 @@ internal sealed class TestScene : GameScene
         DrawCentered("MIDNIGHT STREETS", centerX, centerY - 225, 70, White);
 
         DrawStrip(width, centerY);
+        world.Draw(new(centerX, centerY), PixelsPerMeter);
 
-        DrawMetric(centerX - 280, centerY + 150, "TEMPO", $"{elapsedSeconds:F2} s");
-        DrawMetric(centerX, centerY + 150, "DELTA", $"{lastDeltaSeconds:F4} s");
-        DrawMetric(centerX + 280, centerY + 150, "FPS", Raylib.GetFPS().ToString());
+        int metricsY = centerY + 150;
+        DrawMetric(centerX - 500, metricsY, "POS X", $"{car.PositionMeters.X:F2} m");
+        DrawMetric(centerX - 300, metricsY, "POS Y", $"{car.PositionMeters.Y:F2} m");
+        DrawMetric(centerX - 100, metricsY, "ÂNGULO", $"{float.RadiansToDegrees(car.AngleRadians):F1}°");
+        DrawMetric(centerX + 100, metricsY, "TEMPO", $"{elapsedSeconds:F2} s");
+        DrawMetric(centerX + 300, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
+        DrawMetric(centerX + 500, metricsY, "FPS", Raylib.GetFPS().ToString());
         DrawCentered("ESC  /  Sair", centerX, centerY + 290, 20, new Color(155, 162, 194, 255));
     }
 
@@ -77,8 +92,8 @@ internal sealed class TestScene : GameScene
         DrawCentered(label, x, y, 20, Cyan);
 
         // A fonte é proporcional. Cada dígito ocupa uma célula para evitar oscilações.
-        const int size = 40;
-        const int cellWidth = 24;
+        const int size = 30;
+        const int cellWidth = 18;
         var font = Raylib.GetFontDefault();
         int cellX = x - (value.Length - 1) * cellWidth / 2;
         foreach (char symbol in value)
