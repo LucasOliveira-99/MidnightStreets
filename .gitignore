@@ -12,6 +12,7 @@ TestResults/
 
 # Equipe
 
+/test/
 decisions.md
 progress.md
 AGENTS.md

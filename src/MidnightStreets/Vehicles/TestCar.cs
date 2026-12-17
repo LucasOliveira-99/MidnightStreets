@@ -14,6 +14,15 @@ internal sealed class TestCar : GameObject
     public bool IsReversing => VehiclePhysics.IsReversing(VelocityMetersPerSecond, AngleRadians);
     public float SlipAngleRadians => VehiclePhysics.SlipAngleRadians(VelocityMetersPerSecond, AngleRadians);
 
+    public void PlaceAt(Vector2 positionMeters, float angleRadians)
+    {
+        PositionMeters = positionMeters;
+        AngleRadians = angleRadians;
+        VelocityMetersPerSecond = Vector2.Zero;
+        Controls = default;
+        GripLoss = 0f;
+    }
+
     public override void Update(float deltaSeconds)
     {
         var (velocity, angle, displacement, gripLoss) = VehiclePhysics.Advance(

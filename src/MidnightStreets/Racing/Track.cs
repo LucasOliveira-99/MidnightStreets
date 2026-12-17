@@ -1,0 +1,72 @@
+using System.Numerics;
+
+namespace MidnightStreets.Racing;
+
+internal sealed class Track
+{
+    public const float WidthMeters = 12f;
+    private const float MaxArcStepRadians = MathF.PI / 36f;
+
+    private readonly List<Vector2> innerBoundary = [];
+    private readonly List<Vector2> outerBoundary = [];
+
+    // Os pontos de mesmo índice formam uma seção transversal da pista em metros.
+    // Cada contorno fecha ligando o último ponto ao primeiro.
+    public IReadOnlyList<Vector2> InnerBoundary => innerBoundary;
+    public IReadOnlyList<Vector2> OuterBoundary => outerBoundary;
+    public Vector2 StartLineCenter { get; }
+    public Vector2 StartDirection { get; }
+    public Vector2 StartRight => new(-StartDirection.Y, StartDirection.X);
+    public Vector2 SpawnPosition => StartLineCenter - StartDirection * 6f + StartRight * (WidthMeters / 4f);
+    public float SpawnAngleRadians => MathF.Atan2(StartDirection.Y, StartDirection.X);
+
+    public Track()
+    {
+        // Drift Yard, em sentido anti-horário. Cada vértice indica o encontro
+        // de duas retas e o raio da curva que as une pelo centro da pista.
+        (Vector2 Point, float Radius)[] corners =
+        [
+            (new(-36, 20), 24f),
+            (new(36, -20), 23f),
+            (new(57, -55), 14f),
+            (new(35, -78), 13f),
+            (new(4, -68), 17f),
+            (new(-42, -115), 14f),
+            (new(-104, -32), 24f),
+            (new(-96, 20), 14f)
+        ];
+
+        StartLineCenter = (corners[0].Point + corners[1].Point) * 0.5f;
+        StartDirection = Vector2.Normalize(corners[1].Point - corners[0].Point);
+
+        for (int i = 0; i < corners.Length; i++)
+        {
+            Vector2 previous = corners[(i + corners.Length - 1) % corners.Length].Point;
+            Vector2 next = corners[(i + 1) % corners.Length].Point;
+            AddCorner(previous, corners[i].Point, next, corners[i].Radius);
+        }
+    }
+
+    private void AddCorner(Vector2 previous, Vector2 point, Vector2 next, float radius)
+    {
+        Vector2 incoming = Vector2.Normalize(point - previous);
+        Vector2 outgoing = Vector2.Normalize(next - point);
+        Vector2 right = new(-incoming.Y, incoming.X);
+        float turn = MathF.Atan2(Vector2.Dot(right, outgoing), Vector2.Dot(incoming, outgoing));
+
+        // O ponto de tangência fica a r × tan(|giro| / 2) do vértice.
+        // O sinal do giro troca o lado do centro na curva para dentro.
+        float trim = radius * MathF.Tan(MathF.Abs(turn) * 0.5f);
+        float signedRadius = MathF.Sign(turn) * radius;
+        Vector2 center = point - incoming * trim + right * signedRadius;
+        int steps = (int)MathF.Ceiling(MathF.Abs(turn) / MaxArcStepRadians);
+        for (int i = 0; i <= steps; i++)
+        {
+            var (sin, cos) = MathF.SinCos(turn * i / steps);
+            Vector2 normal = right * cos - incoming * sin;
+            Vector2 middle = center - normal * signedRadius;
+            innerBoundary.Add(middle - normal * (WidthMeters * 0.5f));
+            outerBoundary.Add(middle + normal * (WidthMeters * 0.5f));
+        }
+    }
+}

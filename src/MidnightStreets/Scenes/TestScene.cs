@@ -1,6 +1,8 @@
 using System.Numerics;
 using MidnightStreets.Core;
 using MidnightStreets.Physics;
+using MidnightStreets.Racing;
+using MidnightStreets.Rendering;
 using MidnightStreets.Vehicles;
 using Raylib_cs;
 
@@ -8,13 +10,15 @@ namespace MidnightStreets.Scenes;
 
 internal sealed class TestScene : GameScene
 {
-    private const float PixelsPerMeter = 20f;
+    private const float PixelsPerMeter = 12f;
     private static readonly Color Midnight = new(12, 14, 28, 255);
     private static readonly Color Cyan = new(86, 235, 241, 255);
     private static readonly Color Pink = new(255, 95, 153, 255);
     private static readonly Color White = new(240, 243, 255, 255);
 
     private readonly TestCar car = new();
+    private readonly Track track = new();
+    private readonly CameraController camera = new();
     private readonly GameWorld world;
     private double elapsedSeconds;
     private float lastDeltaSeconds;
@@ -22,10 +26,23 @@ internal sealed class TestScene : GameScene
     public TestScene()
     {
         world = new GameWorld(car);
+        ReturnToStart();
+    }
+
+    private void ReturnToStart()
+    {
+        car.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
+        camera.SnapTo(car.PositionMeters);
     }
 
     public override void Update(float deltaSeconds)
     {
+        if (Raylib.IsKeyPressed(KeyboardKey.R))
+        {
+            ReturnToStart();
+            return;
+        }
+
         bool accelerate = Raylib.IsKeyDown(KeyboardKey.W) || Raylib.IsKeyDown(KeyboardKey.Up);
         bool brakeOrReverse = Raylib.IsKeyDown(KeyboardKey.S) || Raylib.IsKeyDown(KeyboardKey.Down);
         bool left = Raylib.IsKeyDown(KeyboardKey.A) || Raylib.IsKeyDown(KeyboardKey.Left);
@@ -34,6 +51,7 @@ internal sealed class TestScene : GameScene
         float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
         car.Controls = new VehicleControls(accelerate, brakeOrReverse, steering, handbrake);
         world.Update(deltaSeconds);
+        camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, deltaSeconds);
         lastDeltaSeconds = deltaSeconds;
         elapsedSeconds += deltaSeconds;
     }
@@ -42,24 +60,29 @@ internal sealed class TestScene : GameScene
     {
         int width = Raylib.GetScreenWidth();
         int centerX = width / 2;
-        const int top = 120;
-        int bottom = Raylib.GetScreenHeight() - 160;
+        const int top = 84;
+        int bottom = Raylib.GetScreenHeight() - 140;
         var center = new Vector2(centerX, (top + bottom) / 2);
 
         Raylib.ClearBackground(Midnight);
         DrawSkyline(width, top);
-        DrawCentered("TESTE DE DRIFT", centerX, 16, 20, Cyan);
-        DrawCentered("MIDNIGHT STREETS", centerX + 3, 51, 50, Pink);
-        DrawCentered("MIDNIGHT STREETS", centerX, 48, 50, White);
+        DrawCentered("DRIFT YARD", centerX, 6, 20, Cyan);
+        DrawCentered("MIDNIGHT STREETS", centerX + 3, 36, 40, Pink);
+        DrawCentered("MIDNIGHT STREETS", centerX, 33, 40, White);
 
-        // O piso e os objetos usam a mesma origem, inclusive em coordenadas negativas.
-        Vector2 origin = center - car.PositionMeters * PixelsPerMeter;
-        DrawTestArea(width, top, bottom, origin);
-        DrawGripIndicator(top + 20);
+        // A câmera só desloca a origem. O carro, a pista e o piso usam a mesma escala.
+        Vector2 origin = center - camera.CenterMeters * PixelsPerMeter;
+        Raylib.BeginScissorMode(0, top, width, bottom - top);
+        DrawPavement(width, top, bottom, origin);
+        TrackRenderer.Draw(track, origin, PixelsPerMeter);
         world.Draw(origin, PixelsPerMeter);
-        DrawVelocity(center, car.VelocityMetersPerSecond);
+        DrawVelocity(origin + car.PositionMeters * PixelsPerMeter, car.VelocityMetersPerSecond);
+        Raylib.EndScissorMode();
+        Raylib.DrawRectangle(0, top, width, 3, Pink);
+        Raylib.DrawRectangle(0, bottom - 3, width, 3, Cyan);
+        DrawGripIndicator(top + 16);
 
-        int metricsY = bottom + 18;
+        int metricsY = bottom + 12;
         DrawMetric(centerX - 525, metricsY, "POS X", $"{car.PositionMeters.X:F2} m");
         DrawMetric(centerX - 350, metricsY, "POS Y", $"{car.PositionMeters.Y:F2} m");
         DrawMetric(centerX - 175, metricsY, "ÂNGULO", $"{float.RadiansToDegrees(car.AngleRadians):F1}°");
@@ -68,8 +91,8 @@ internal sealed class TestScene : GameScene
         DrawMetric(centerX + 350, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
         DrawMetric(centerX + 525, metricsY, "FPS", Raylib.GetFPS().ToString());
 
-        DrawCentered("W / CIMA  Acelerar    S / BAIXO  Frear e dar ré    A/D ou SETAS  Virar    ESPAÇO  Freio de mão    ESC  Sair",
-            centerX, bottom + 120, 20, new Color(155, 162, 194, 255));
+        DrawCentered("W  Acelerar     S  Frear e dar ré     A/D  Virar     ESPAÇO  Freio de mão     R  Voltar à largada     ESC  Sair",
+            centerX, bottom + 106, 20, new Color(155, 162, 194, 255));
     }
 
     private void DrawGripIndicator(int y)
@@ -102,16 +125,15 @@ internal sealed class TestScene : GameScene
         }
     }
 
-    private static void DrawTestArea(int width, int top, int bottom, Vector2 origin)
+    private static void DrawPavement(int width, int top, int bottom, Vector2 origin)
     {
         const int spacing = (int)(8f * PixelsPerMeter);
         int startX = (int)MathF.Round(origin.X + spacing / 2) % spacing - spacing;
         int startY = (int)MathF.Round(origin.Y + spacing / 2) % spacing;
-        var line = new Color(47, 50, 75, 255);
-        var marking = new Color(99, 107, 137, 255);
+        var line = new Color(31, 34, 53, 255);
+        var marking = new Color(53, 57, 81, 255);
 
-        Raylib.BeginScissorMode(0, top, width, bottom - top);
-        Raylib.DrawRectangle(0, top, width, bottom - top, new Color(36, 38, 62, 255));
+        Raylib.DrawRectangle(0, top, width, bottom - top, new Color(23, 25, 41, 255));
         for (int x = startX; x < width + spacing; x += spacing)
         {
             Raylib.DrawRectangle(x - 1, top, 2, bottom - top, line);
@@ -121,13 +143,10 @@ internal sealed class TestScene : GameScene
             Raylib.DrawRectangle(0, y - 1, width, 2, line);
             for (int x = startX; x < width + spacing; x += spacing)
             {
-                Raylib.DrawRectangle(x - 14, y - 2, 28, 4, marking);
-                Raylib.DrawRectangle(x - 2, y - 14, 4, 28, marking);
+                Raylib.DrawRectangle(x - 5, y - 1, 10, 2, marking);
+                Raylib.DrawRectangle(x - 1, y - 5, 2, 10, marking);
             }
         }
-        Raylib.EndScissorMode();
-        Raylib.DrawRectangle(0, top, width, 4, Pink);
-        Raylib.DrawRectangle(0, bottom - 4, width, 4, Cyan);
     }
 
     private static void DrawVelocity(Vector2 center, Vector2 velocity)
@@ -139,7 +158,7 @@ internal sealed class TestScene : GameScene
 
         // A seta começa fora da carroceria e mostra o sentido real do movimento.
         Vector2 direction = Vector2.Normalize(velocity);
-        Vector2 start = center + direction * 48f;
+        Vector2 start = center + direction * (2.4f * PixelsPerMeter);
         Vector2 end = start + velocity * (0.2f * PixelsPerMeter);
         Vector2 side = new Vector2(-direction.Y, direction.X) * 7f;
         Vector2 tip = end + direction * 8f;
