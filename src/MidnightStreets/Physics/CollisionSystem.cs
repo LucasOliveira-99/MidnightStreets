@@ -6,53 +6,75 @@ internal static class CollisionSystem
 {
     // Margem para o arredondamento de float ao projetar pontos nas diagonais da pista.
     private const float ToleranceMeters = 0.00002f;
+    private const int MaxContactPasses = 4;
 
-    public static bool TryGetContact(Wall wall, Vector2 center, float radius,
+    public static bool TryGetContact(Wall wall, OrientedBox box,
         out Vector2 normal, out float penetration)
     {
-        Vector2 offset = center - wall.ClosestPoint(center);
-        float distanceSquared = offset.LengthSquared();
-        float contactDistance = radius + ToleranceMeters;
-        if (distanceSquared > contactDistance * contactDistance)
+        // Teorema do eixo separador. A normal da parede testa a face e os eixos
+        // do carro limitam o contato às extremidades reais do segmento.
+        ReadOnlySpan<Vector2> axes = [wall.Normal, box.Forward, box.Right];
+        Vector2 offset = box.Center - wall.Center;
+        bool overFace = MathF.Abs(Vector2.Dot(offset, wall.HalfEdge)) < wall.HalfEdge.LengthSquared();
+        Vector2 faceNormal = Vector2.Dot(offset, wall.Normal) < -ToleranceMeters ? -wall.Normal : wall.Normal;
+        normal = Vector2.Zero;
+        penetration = float.PositiveInfinity;
+        foreach (Vector2 axis in axes)
         {
-            normal = Vector2.Zero;
-            penetration = 0f;
-            return false;
-        }
+            if (axis == Vector2.Zero)
+            {
+                // Segmento de comprimento zero. Os dois eixos do carro bastam.
+                continue;
+            }
 
-        float distance = MathF.Sqrt(distanceSquared);
-        penetration = MathF.Max(0f, radius - distance);
-        if (distance > ToleranceMeters)
-        {
-            normal = offset / distance;
-        }
-        else
-        {
-            // Centro sobre a parede. A pista orienta cada segmento com a via à direita.
-            Vector2 edge = wall.End - wall.Start;
-            normal = edge.LengthSquared() > 0f
-                ? Vector2.Normalize(new Vector2(-edge.Y, edge.X))
-                : Vector2.UnitX;
+            float distance = Vector2.Dot(offset, axis);
+            float wallExtent = MathF.Abs(Vector2.Dot(wall.HalfEdge, axis));
+            float overlap = box.HalfExtent(axis) + wallExtent - MathF.Abs(distance);
+            if (overlap < -ToleranceMeters)
+            {
+                normal = Vector2.Zero;
+                penetration = 0f;
+                return false;
+            }
+
+            // Com o centro sobre a face, a correção precisa afastá-lo dela.
+            // Sair pela ponta em uma quina pode empurrar o carro através da outra parede.
+            Vector2 direction = distance < -ToleranceMeters ? -axis : axis;
+            if (overFace && Vector2.Dot(direction, faceNormal) <= 0.000001f)
+            {
+                continue;
+            }
+
+            if (overlap < penetration - ToleranceMeters)
+            {
+                penetration = MathF.Max(0f, overlap);
+                normal = direction;
+            }
         }
 
         return true;
     }
 
     public static (Vector2 Position, Vector2 Velocity) ResolveWalls(
-        Vector2 position, Vector2 velocity, float radius, ReadOnlySpan<Wall> walls)
+        OrientedBox box, Vector2 velocity, ReadOnlySpan<Wall> walls)
     {
-        // Nas junções, corrige primeiro o contato mais profundo. Só então verifica
-        // se a parede vizinha também precisa de correção.
+        // Nas curvas, a mesma face do carro pode tocar vários segmentos curtos.
+        // Corrige o contato mais profundo e reavalia os vizinhos após cada deslocamento.
         int previous = -1;
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = 0; pass < MaxContactPasses; pass++)
         {
             int closest = -1;
             float depth = 0f;
             Vector2 normal = Vector2.Zero;
             for (int i = 0; i < walls.Length; i++)
             {
-                if (i == previous || !TryGetContact(walls[i], position, radius,
+                if (i == previous || !TryGetContact(walls[i], box,
                     out Vector2 candidateNormal, out float penetration))
+                {
+                    continue;
+                }
+
+                if (penetration == 0f && Vector2.Dot(velocity, candidateNormal) >= 0f)
                 {
                     continue;
                 }
@@ -70,7 +92,7 @@ internal static class CollisionSystem
                 break;
             }
 
-            position += normal * depth;
+            box = box with { Center = box.Center + normal * depth };
             float normalSpeed = Vector2.Dot(velocity, normal);
             if (normalSpeed < 0f)
             {
@@ -85,6 +107,6 @@ internal static class CollisionSystem
             previous = closest;
         }
 
-        return (position, velocity);
+        return (box.Center, velocity);
     }
 }

@@ -128,8 +128,14 @@ internal sealed class TestScene : GameScene
             Raylib.DrawCircleV(start, 3f, color);
         }
 
-        Raylib.DrawCircleLinesV(origin + car.PositionMeters * PixelsPerMeter,
-            TestCar.CollisionRadiusMeters * PixelsPerMeter, color);
+        OrientedBox box = car.Hitbox;
+        Vector2 center = origin + box.Center * PixelsPerMeter;
+        Vector2 front = box.Forward * (box.HalfSize.X * PixelsPerMeter);
+        Vector2 side = box.Right * (box.HalfSize.Y * PixelsPerMeter);
+        Raylib.DrawLineEx(center + front - side, center + front + side, 2f, color);
+        Raylib.DrawLineEx(center - front - side, center - front + side, 2f, color);
+        Raylib.DrawLineEx(center - front - side, center + front - side, 2f, color);
+        Raylib.DrawLineEx(center - front + side, center + front + side, 2f, color);
     }
 
     private void DrawGripIndicator(int y)

@@ -11,62 +11,94 @@ static void Check(bool condition, string message)
     }
 }
 
-static void CheckContact(Wall wall, Vector2 center, Vector2 expectedNormal, float expectedDepth)
+static OrientedBox CarAt(float x, float y, float angle = 0f)
+    => new(new Vector2(x, y), TestCar.SizeMeters, angle);
+
+static void CheckContact(Wall wall, OrientedBox box, Vector2 expectedNormal, float expectedDepth)
 {
-    Check(CollisionSystem.TryGetContact(wall, center, 1f, out var normal, out float depth),
-        $"Contato ausente em {center}");
-    Check(Vector2.Distance(normal, expectedNormal) < 0.0001f, $"Normal incorreta em {center}");
-    Check(MathF.Abs(depth - expectedDepth) < 0.0001f, $"Penetração incorreta em {center}");
+    Check(CollisionSystem.TryGetContact(wall, box, out var normal, out float depth),
+        $"Contato ausente em {box.Center}");
+    Check(Vector2.Distance(normal, expectedNormal) < 0.0001f, $"Normal incorreta em {box.Center}");
+    Check(MathF.Abs(depth - expectedDepth) < 0.0001f, $"Penetração incorreta em {box.Center}");
 }
 
 var horizontal = new Wall(Vector2.Zero, new Vector2(4, 0));
-CheckContact(horizontal, new(2, 0.75f), Vector2.UnitY, 0.25f);
-CheckContact(horizontal, new(2, -1), -Vector2.UnitY, 0f);
-CheckContact(horizontal, new(2, 0), Vector2.UnitY, 1f);
-CheckContact(horizontal, new(-0.3f, 0.4f), new(-0.6f, 0.8f), 0.5f);
-CheckContact(horizontal, new(5, 0), Vector2.UnitX, 0f);
-Check(!CollisionSystem.TryGetContact(horizontal, new(5.1f, 0), 1f, out _, out _),
+Check(!CollisionSystem.TryGetContact(horizontal, CarAt(2, 0.91f), out _, out _),
+    "Contato lateral com 1 cm de espaço livre");
+CheckContact(horizontal, CarAt(2, 0.9f), Vector2.UnitY, 0f);
+CheckContact(horizontal, CarAt(2, -0.75f), -Vector2.UnitY, 0.15f);
+CheckContact(horizontal, CarAt(2, 0), Vector2.UnitY, 0.9f);
+CheckContact(horizontal, CarAt(2, 2, MathF.PI / 2), Vector2.UnitY, 0f);
+CheckContact(horizontal, CarAt(2, 2, -MathF.PI / 2), Vector2.UnitY, 0f);
+CheckContact(horizontal, CarAt(2, 2.9f / MathF.Sqrt(2), MathF.PI / 4), Vector2.UnitY, 0f);
+CheckContact(horizontal, CarAt(-1.9f, 0.4f), -Vector2.UnitX, 0.1f);
+CheckContact(horizontal, CarAt(6, 0), Vector2.UnitX, 0f);
+Check(!CollisionSystem.TryGetContact(horizontal, CarAt(6.1f, 0), out _, out _),
     "A parede se estendeu além da ponta");
 
 var point = new Wall(new(3, 2), new(3, 2));
-CheckContact(point, new(3, 2.5f), Vector2.UnitY, 0.5f);
-CheckContact(point, point.Start, Vector2.UnitX, 1f);
+CheckContact(point, CarAt(3, 2.5f), Vector2.UnitY, 0.4f);
+CheckContact(point, CarAt(3, 2), Vector2.UnitY, 0.9f);
 
-var slide = CollisionSystem.ResolveWalls(new(2, 0.5f), new(3, -4), 1f, [horizontal]);
-Check(slide.Position == new Vector2(2, 1) && slide.Velocity == new Vector2(3, 0),
+var slide = CollisionSystem.ResolveWalls(CarAt(2, 0.5f), new(3, -4), [horizontal]);
+Check(slide.Position == new Vector2(2, 0.9f) && slide.Velocity == new Vector2(3, 0),
     "O impacto deve preservar a velocidade tangencial");
-var escape = CollisionSystem.ResolveWalls(new(2, 1), new(0, 2), 1f, [horizontal]);
+var escape = CollisionSystem.ResolveWalls(CarAt(2, 0.9f), new(0, 2), [horizontal]);
 Check(escape.Velocity == new Vector2(0, 2), "A parede bloqueou o afastamento");
 var vertical = new Wall(new(0, 4), Vector2.Zero);
-var corner = CollisionSystem.ResolveWalls(new(0.5f, 0.5f), new(-3, -4), 1f, [horizontal, vertical]);
-Check(corner.Position == Vector2.One && corner.Velocity == Vector2.Zero, "Falha na quina");
+var corner = CollisionSystem.ResolveWalls(CarAt(0.5f, 0.5f), new(-3, -4), [horizontal, vertical]);
+Check(corner.Position == new Vector2(2, 0.9f) && corner.Velocity == Vector2.Zero, "Falha na quina");
+var atCorner = CollisionSystem.ResolveWalls(CarAt(2, 0.9f), new(-3, 0), [horizontal, vertical]);
+Check(atCorner.Velocity == Vector2.Zero, "A tangência ocultou o contato com a outra parede");
+
+// A frente do veículo abrange três segmentos de uma curva curta.
+Wall[] bend =
+[
+    new(new(-2, 0.12f), new(-0.8f, 0)),
+    new(new(-0.8f, 0), new(0.8f, 0)),
+    new(new(0.8f, 0), new(2, 0.12f))
+];
+var impact = CollisionSystem.ResolveWalls(CarAt(0, 1.6f, -MathF.PI / 2), new(0, -24), bend);
+Check(impact.Position.Y >= 2.01f - 0.00002f, "Um canto do carro atravessou a curva");
 
 var track = new Track();
-const float radius = TestCar.CollisionRadiusMeters;
 Check(track.Walls.Length == track.InnerBoundary.Count + track.OuterBoundary.Count,
     "Contornos incompletos");
 foreach (Wall wall in track.Walls)
 {
     Vector2 edge = wall.End - wall.Start;
     Vector2 right = Vector2.Normalize(new Vector2(-edge.Y, edge.X));
+    float angle = MathF.Atan2(edge.Y, edge.X);
     foreach (float t in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
     {
         Vector2 at = Vector2.Lerp(wall.Start, wall.End, t);
-        Vector2 tangent = at + right * radius;
-        Check(CollisionSystem.TryGetContact(wall, tangent, radius, out _, out float depth)
-            && depth < 0.0001f, $"Tangência perdida em {at}");
-        Check(CollisionSystem.TryGetContact(wall, at, radius, out var normal, out _)
-            && Vector2.Dot(normal, right) > 0.999f, $"Normal invertida em {at}");
+        var box = new OrientedBox(at, TestCar.SizeMeters, angle);
+        CheckContact(wall, box with { Center = at + right * 0.9f }, right, 0f);
+        CheckContact(wall, box, right, 0.9f);
     }
 }
 
-// Na reta da largada, bate de frente em cada borda e recua após o contato.
 foreach (int side in new[] { -1, 1 })
 {
     var car = new TestCar();
-    car.PlaceAt(track.StartLineCenter, track.SpawnAngleRadians + side * MathF.PI / 2f);
     Vector2 direction = track.StartRight * side;
-    float limit = Track.WidthMeters * 0.5f - radius;
+
+    // Percorre a reta encostado de lado, sem perder velocidade nem ser empurrado.
+    Vector2 start = track.StartLineCenter + direction * (Track.WidthMeters * 0.5f - 0.9f);
+    car.PlaceAt(start, track.SpawnAngleRadians);
+    car.Controls = new VehicleControls(true, false, 0f, false);
+    for (int i = 0; i < 90; i++)
+    {
+        car.Update(1f / 60f);
+        car.ResolveWallCollisions(track.Walls);
+        Check(MathF.Abs(Vector2.Dot(car.PositionMeters - start, direction)) < 0.0001f,
+            "A parede deslocou o carro em movimento paralelo");
+    }
+    Check(MathF.Abs(car.SpeedMetersPerSecond - 12f) < 0.001f, "A lateral prendeu na parede");
+
+    // Bate de frente e recua após o contato.
+    car.PlaceAt(track.StartLineCenter, track.SpawnAngleRadians + side * MathF.PI / 2f);
+    float limit = Track.WidthMeters * 0.5f - 2f;
     for (int i = 0; i < 150; i++)
     {
         car.Controls = new VehicleControls(i < 120, i >= 120, 0f, false);

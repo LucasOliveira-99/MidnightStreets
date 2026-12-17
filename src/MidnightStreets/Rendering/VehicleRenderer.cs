@@ -5,7 +5,7 @@ namespace MidnightStreets.Rendering;
 
 internal static class VehicleRenderer
 {
-    public static void Draw(Vector2 centerPixels, float angleRadians, float pixelsPerMeter)
+    public static void Draw(Vector2 centerPixels, Vector2 sizeMeters, float angleRadians, float pixelsPerMeter)
     {
         float degrees = float.RadiansToDegrees(angleRadians);
         var body = new Color(255, 193, 67, 255);
@@ -20,7 +20,7 @@ internal static class VehicleRenderer
             Raylib.DrawRectanglePro(rectangle, pivot, degrees, color);
         }
 
-        DrawPart(-2f, -0.9f, 4f, 1.8f, new Color(9, 11, 25, 255));
+        DrawPart(-sizeMeters.X / 2f, -sizeMeters.Y / 2f, sizeMeters.X, sizeMeters.Y, new Color(9, 11, 25, 255));
         DrawPart(-1.9f, -0.8f, 3.8f, 1.6f, body);
         DrawPart(-1.3f, -0.65f, 2.25f, 1.3f, glass);
         DrawPart(-0.9f, -0.55f, 1.25f, 1.1f, body);
