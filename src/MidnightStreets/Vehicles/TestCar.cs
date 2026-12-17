@@ -7,29 +7,28 @@ namespace MidnightStreets.Vehicles;
 
 internal sealed class TestCar : GameObject
 {
-    private const float LaneOffsetMeters = 2f;
     private bool accelerate;
-    private bool brake;
+    private bool brakeOrReverse;
+    private float steering;
 
-    public float SpeedMetersPerSecond { get; private set; }
+    public Vector2 VelocityMetersPerSecond { get; private set; }
+    public float SpeedMetersPerSecond => VelocityMetersPerSecond.Length();
+    public bool IsReversing => VehiclePhysics.IsReversing(VelocityMetersPerSecond, AngleRadians);
 
-    public TestCar()
-    {
-        PositionMeters = new Vector2(0f, LaneOffsetMeters);
-    }
-
-    public void SetPedals(bool accelerate, bool brake)
+    public void SetControls(bool accelerate, bool brakeOrReverse, float steering)
     {
         this.accelerate = accelerate;
-        this.brake = brake;
+        this.brakeOrReverse = brakeOrReverse;
+        this.steering = steering;
     }
 
     public override void Update(float deltaSeconds)
     {
-        var (speed, distance) = VehiclePhysics.AdvanceStraight(
-            SpeedMetersPerSecond, accelerate, brake, deltaSeconds);
-        SpeedMetersPerSecond = speed;
-        PositionMeters += new Vector2(distance, 0f);
+        var (velocity, angle, displacement) = VehiclePhysics.Advance(
+            VelocityMetersPerSecond, AngleRadians, accelerate, brakeOrReverse, steering, deltaSeconds);
+        VelocityMetersPerSecond = velocity;
+        AngleRadians = angle;
+        PositionMeters += displacement;
     }
 
     public override void Draw(Vector2 centerPixels, float pixelsPerMeter)
