@@ -30,8 +30,9 @@ internal sealed class TestScene : GameScene
         bool brakeOrReverse = Raylib.IsKeyDown(KeyboardKey.S) || Raylib.IsKeyDown(KeyboardKey.Down);
         bool left = Raylib.IsKeyDown(KeyboardKey.A) || Raylib.IsKeyDown(KeyboardKey.Left);
         bool right = Raylib.IsKeyDown(KeyboardKey.D) || Raylib.IsKeyDown(KeyboardKey.Right);
+        bool handbrake = Raylib.IsKeyDown(KeyboardKey.Space);
         float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
-        car.SetControls(accelerate, brakeOrReverse, steering);
+        car.Controls = new VehicleControls(accelerate, brakeOrReverse, steering, handbrake);
         world.Update(deltaSeconds);
         lastDeltaSeconds = deltaSeconds;
         elapsedSeconds += deltaSeconds;
@@ -47,13 +48,14 @@ internal sealed class TestScene : GameScene
 
         Raylib.ClearBackground(Midnight);
         DrawSkyline(width, top);
-        DrawCentered("TESTE DE DIREÇÃO", centerX, 16, 20, Cyan);
+        DrawCentered("TESTE DE DRIFT", centerX, 16, 20, Cyan);
         DrawCentered("MIDNIGHT STREETS", centerX + 3, 51, 50, Pink);
         DrawCentered("MIDNIGHT STREETS", centerX, 48, 50, White);
 
         // O piso e os objetos usam a mesma origem, inclusive em coordenadas negativas.
         Vector2 origin = center - car.PositionMeters * PixelsPerMeter;
         DrawTestArea(width, top, bottom, origin);
+        DrawGripIndicator(top + 20);
         world.Draw(origin, PixelsPerMeter);
         DrawVelocity(center, car.VelocityMetersPerSecond);
 
@@ -66,8 +68,20 @@ internal sealed class TestScene : GameScene
         DrawMetric(centerX + 350, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
         DrawMetric(centerX + 525, metricsY, "FPS", Raylib.GetFPS().ToString());
 
-        DrawCentered("W ou CIMA  /  Acelerar     S ou BAIXO  /  Frear e dar ré     A e D ou SETAS  /  Virar     ESC  /  Sair",
+        DrawCentered("W / CIMA  Acelerar    S / BAIXO  Frear e dar ré    A/D ou SETAS  Virar    ESPAÇO  Freio de mão    ESC  Sair",
             centerX, bottom + 120, 20, new Color(155, 162, 194, 255));
+    }
+
+    private void DrawGripIndicator(int y)
+    {
+        bool handbrake = car.Controls.Handbrake;
+        string slip = $"{float.RadiansToDegrees(car.SlipAngleRadians):F1}°";
+        Raylib.DrawRectangle(20, y, 244, 90, Midnight);
+        Raylib.DrawText("DESVIO", 36, y + 12, 20, White);
+        Raylib.DrawText(slip, 248 - Raylib.MeasureText(slip, 20), y + 12, 20, White);
+        DrawCentered(handbrake ? "> FREIO DE MÃO <" : "FREIO DE MÃO", 142, y + 42, 20, handbrake ? Pink : Cyan);
+        Raylib.DrawRectangle(36, y + 72, 212, 6, new Color(47, 50, 75, 255));
+        Raylib.DrawRectangle(36, y + 72, (int)MathF.Round(212 * car.GripLoss), 6, Pink);
     }
 
     private static void DrawSkyline(int width, int horizon)

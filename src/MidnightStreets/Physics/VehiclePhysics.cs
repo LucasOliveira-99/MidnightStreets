@@ -7,35 +7,73 @@ internal static class VehiclePhysics
     public const float MaxSpeedMetersPerSecond = 24f;
     public const float MaxReverseSpeedMetersPerSecond = 6f;
     private const float StopThresholdMetersPerSecond = 0.001f;
+    private const float MaxStepSeconds = 1f / 120f;
 
     // Taxas de variação da velocidade em m/s².
     private const float Acceleration = 8f;
     private const float ReverseAcceleration = 4f;
     private const float Braking = 12f;
+    private const float HandbrakeDeceleration = 5f;
     private const float RollingResistance = 2f;
 
     private const float TurnRadiusMeters = 8f;
     private const float MaxTurnRadiansPerSecond = 2.5f;
-    private const float DirectionResponsePerSecond = 12f;
+    private const float NormalGripPerSecond = 12f;
+    private const float DriftGripPerSecond = 3f;
+    private const float GripResponsePerSecond = 8f;
+    private const float DriftStartMetersPerSecond = 3f;
+    private const float FullDriftMetersPerSecond = 8f;
+    private const float DriftSteeringBoost = 0.12f;
 
     public static bool IsReversing(Vector2 velocity, float angle)
         => Vector2.Dot(velocity, Forward(angle)) < 0f;
 
-    public static (Vector2 Velocity, float Angle, Vector2 Displacement) Advance(
-        Vector2 velocity, float angle, bool accelerate, bool brakeOrReverse, float steering, float deltaSeconds)
+    public static float SlipAngleRadians(Vector2 velocity, float angle)
+    {
+        Vector2 forward = Forward(angle);
+        Vector2 right = new(-forward.Y, forward.X);
+        float lateral = Vector2.Dot(velocity, right);
+        float longitudinal = Vector2.Dot(velocity, forward);
+
+        // Em ré, a referência é a traseira. Recuar em linha reta dá desvio zero.
+        return MathF.Atan2(MathF.Abs(lateral), MathF.Abs(longitudinal));
+    }
+
+    public static (Vector2 Velocity, float Angle, Vector2 Displacement, float GripLoss) Advance(
+        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds)
     {
         if (deltaSeconds <= 0f)
         {
-            return (velocity, angle, Vector2.Zero);
+            return (velocity, angle, Vector2.Zero, gripLoss);
         }
 
+        // Atualiza o giro e a aderência em intervalos curtos, mantendo os
+        // comandos do quadro e aproveitando todo o tempo recebido.
+        int steps = (int)MathF.Ceiling(deltaSeconds / MaxStepSeconds);
+        float stepSeconds = deltaSeconds / steps;
+        Vector2 displacement = Vector2.Zero;
+        for (int i = 0; i < steps; i++)
+        {
+            var step = AdvanceStep(velocity, angle, gripLoss, controls, stepSeconds);
+            velocity = step.Velocity;
+            angle = step.Angle;
+            gripLoss = step.GripLoss;
+            displacement += step.Displacement;
+        }
+
+        return (velocity, angle, displacement, gripLoss);
+    }
+
+    private static (Vector2 Velocity, float Angle, Vector2 Displacement, float GripLoss) AdvanceStep(
+        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds)
+    {
         float speed = velocity.Length();
         if (IsReversing(velocity, angle))
         {
             speed = -speed;
         }
 
-        var (nextSpeed, distance) = AdvanceSpeed(speed, accelerate, brakeOrReverse, deltaSeconds);
+        var (nextSpeed, distance) = AdvanceSpeed(speed, controls, deltaSeconds);
 
         // Evita que o arredondamento na parada indique ré por uma fração de mm/s.
         if (MathF.Abs(nextSpeed) < StopThresholdMetersPerSecond && MathF.Abs(nextSpeed) < MathF.Abs(speed))
@@ -43,36 +81,70 @@ internal static class VehiclePhysics
             nextSpeed = 0f;
         }
 
+        float nextLoss = UpdateGripLoss(gripLoss, controls.Handbrake, speed, nextSpeed, deltaSeconds);
+        float averageLoss = (gripLoss + nextLoss) * 0.5f;
+
         // A distância assinada inverte o giro em ré e impede girar parado.
-        steering = Math.Clamp(steering, -1f, 1f);
+        float steering = Math.Clamp(controls.Steering, -1f, 1f) * (1f + DriftSteeringBoost * averageLoss);
         float maxTurn = MaxTurnRadiansPerSecond * deltaSeconds;
         float turn = steering * Math.Clamp(distance / TurnRadiusMeters, -maxTurn, maxTurn);
         float nextAngle = MathF.IEEERemainder(angle + turn, MathF.Tau);
 
-        // O sinal da velocidade já representa a ré. Os dois eixos abaixo
-        // apontam para a frente para que a interpolação não inverta o carro.
+        // Na ré, o sinal da velocidade já inverte o movimento.
         bool starting = MathF.Abs(speed) < StopThresholdMetersPerSecond || speed * nextSpeed < 0f;
         Vector2 direction = starting ? Forward(angle) : velocity / speed;
-        Vector2 target = Forward(angle + turn * 0.5f);
-        float response = 1f - MathF.Exp(-DirectionResponsePerSecond * deltaSeconds);
-        Vector2 nextDirection = Vector2.Normalize(Vector2.Lerp(direction, target, response));
+        Vector2 forward = Forward(angle + turn * 0.5f);
+        Vector2 right = new(-forward.Y, forward.X);
+        float grip = float.Lerp(NormalGripPerSecond, DriftGripPerSecond, averageLoss);
+
+        // Amortece a componente lateral no meio da curva. O eixo unitário
+        // mantém a velocidade total sob controle dos pedais e da resistência.
+        float lateral = Vector2.Dot(direction, right) * MathF.Exp(-grip * deltaSeconds);
+        float longitudinal = MathF.Sqrt(MathF.Max(0f, 1f - lateral * lateral));
+        Vector2 nextDirection = forward * longitudinal + right * lateral;
         Vector2 displacement = (direction + nextDirection) * (0.5f * distance);
-        return (nextDirection * nextSpeed, nextAngle, displacement);
+        return (nextDirection * nextSpeed, nextAngle, displacement, nextLoss);
     }
 
     private static Vector2 Forward(float angle) => new(MathF.Cos(angle), MathF.Sin(angle));
 
-    private static (float Speed, float Distance) AdvanceSpeed(
-        float speed, bool accelerate, bool brakeOrReverse, float deltaSeconds)
+    private static float UpdateGripLoss(float loss, bool handbrake, float speed, float nextSpeed, float deltaSeconds)
     {
-        if (accelerate == brakeOrReverse)
+        if (nextSpeed <= 0f)
         {
-            // Os dois pedais juntos freiam até parar. Sem pedais, só há resistência.
-            return ApproachSpeed(speed, 0f, accelerate ? Braking : RollingResistance, deltaSeconds);
+            return 0f;
         }
 
-        float target = accelerate ? MaxSpeedMetersPerSecond : -MaxReverseSpeedMetersPerSecond;
-        float rate = accelerate ? Acceleration : ReverseAcceleration;
+        float averageSpeed = (speed + nextSpeed) * 0.5f;
+        float range = FullDriftMetersPerSecond - DriftStartMetersPerSecond;
+        float target = handbrake ? Math.Clamp((averageSpeed - DriftStartMetersPerSecond) / range, 0f, 1f) : 0f;
+        return float.Lerp(loss, target, 1f - MathF.Exp(-GripResponsePerSecond * deltaSeconds));
+    }
+
+    private static (float Speed, float Distance) AdvanceSpeed(
+        float speed, VehicleControls controls, float deltaSeconds)
+    {
+        if (controls.Handbrake)
+        {
+            // Com o freio de mão puxado, o acelerador atenua a frenagem em
+            // movimento, mas nenhum pedal faz o carro arrancar ou inverter o sentido.
+            float deceleration = controls.Accelerate ? RollingResistance : HandbrakeDeceleration;
+            if (controls.BrakeOrReverse || (controls.Accelerate && speed < 0f))
+            {
+                deceleration = Braking;
+            }
+
+            return ApproachSpeed(speed, 0f, deceleration, deltaSeconds);
+        }
+
+        if (controls.Accelerate == controls.BrakeOrReverse)
+        {
+            // Os dois pedais juntos freiam até parar. Sem pedais, só há resistência.
+            return ApproachSpeed(speed, 0f, controls.Accelerate ? Braking : RollingResistance, deltaSeconds);
+        }
+
+        float target = controls.Accelerate ? MaxSpeedMetersPerSecond : -MaxReverseSpeedMetersPerSecond;
+        float rate = controls.Accelerate ? Acceleration : ReverseAcceleration;
         float brakingDistance = 0f;
         if (speed * target < 0f)
         {
