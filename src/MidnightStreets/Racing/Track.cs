@@ -1,4 +1,5 @@
 using System.Numerics;
+using MidnightStreets.Physics;
 
 namespace MidnightStreets.Racing;
 
@@ -9,11 +10,13 @@ internal sealed class Track
 
     private readonly List<Vector2> innerBoundary = [];
     private readonly List<Vector2> outerBoundary = [];
+    private readonly Wall[] walls;
 
     // Os pontos de mesmo índice formam uma seção transversal da pista em metros.
     // Cada contorno fecha ligando o último ponto ao primeiro.
     public IReadOnlyList<Vector2> InnerBoundary => innerBoundary;
     public IReadOnlyList<Vector2> OuterBoundary => outerBoundary;
+    public ReadOnlySpan<Wall> Walls => walls;
     public Vector2 StartLineCenter { get; }
     public Vector2 StartDirection { get; }
     public Vector2 StartRight => new(-StartDirection.Y, StartDirection.X);
@@ -44,6 +47,15 @@ internal sealed class Track
             Vector2 previous = corners[(i + corners.Length - 1) % corners.Length].Point;
             Vector2 next = corners[(i + 1) % corners.Length].Point;
             AddCorner(previous, corners[i].Point, next, corners[i].Radius);
+        }
+
+        // A borda externa é percorrida ao contrário para que ambas tenham a via à direita.
+        walls = new Wall[innerBoundary.Count * 2];
+        for (int i = 0; i < innerBoundary.Count; i++)
+        {
+            int next = (i + 1) % innerBoundary.Count;
+            walls[2 * i] = new Wall(innerBoundary[i], innerBoundary[next]);
+            walls[2 * i + 1] = new Wall(outerBoundary[next], outerBoundary[i]);
         }
     }
 

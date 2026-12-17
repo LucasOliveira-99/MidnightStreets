@@ -11,6 +11,7 @@ namespace MidnightStreets.Scenes;
 internal sealed class TestScene : GameScene
 {
     private const float PixelsPerMeter = 12f;
+    private const double SimulationStepSeconds = 1.0 / 60.0;
     private static readonly Color Midnight = new(12, 14, 28, 255);
     private static readonly Color Cyan = new(86, 235, 241, 255);
     private static readonly Color Pink = new(255, 95, 153, 255);
@@ -20,6 +21,8 @@ internal sealed class TestScene : GameScene
     private readonly Track track = new();
     private readonly CameraController camera = new();
     private readonly GameWorld world;
+    private bool showCollisions;
+    private double accumulatorSeconds;
     private double elapsedSeconds;
     private float lastDeltaSeconds;
 
@@ -31,12 +34,18 @@ internal sealed class TestScene : GameScene
 
     private void ReturnToStart()
     {
+        accumulatorSeconds = 0;
         car.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
         camera.SnapTo(car.PositionMeters);
     }
 
     public override void Update(float deltaSeconds)
     {
+        if (Raylib.IsKeyPressed(KeyboardKey.F3))
+        {
+            showCollisions = !showCollisions;
+        }
+
         if (Raylib.IsKeyPressed(KeyboardKey.R))
         {
             ReturnToStart();
@@ -50,8 +59,17 @@ internal sealed class TestScene : GameScene
         bool handbrake = Raylib.IsKeyDown(KeyboardKey.Space);
         float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
         car.Controls = new VehicleControls(accelerate, brakeOrReverse, steering, handbrake);
-        world.Update(deltaSeconds);
-        camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, deltaSeconds);
+
+        // Na velocidade máxima de 24 m/s, o carro percorre até 0,4 m entre contatos.
+        accumulatorSeconds += deltaSeconds;
+        while (accumulatorSeconds >= SimulationStepSeconds)
+        {
+            world.Update((float)SimulationStepSeconds);
+            car.ResolveWallCollisions(track.Walls);
+            camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, (float)SimulationStepSeconds);
+            accumulatorSeconds -= SimulationStepSeconds;
+        }
+
         lastDeltaSeconds = deltaSeconds;
         elapsedSeconds += deltaSeconds;
     }
@@ -76,6 +94,10 @@ internal sealed class TestScene : GameScene
         DrawPavement(width, top, bottom, origin);
         TrackRenderer.Draw(track, origin, PixelsPerMeter);
         world.Draw(origin, PixelsPerMeter);
+        if (showCollisions)
+        {
+            DrawCollisions(origin);
+        }
         DrawVelocity(origin + car.PositionMeters * PixelsPerMeter, car.VelocityMetersPerSecond);
         Raylib.EndScissorMode();
         Raylib.DrawRectangle(0, top, width, 3, Pink);
@@ -91,8 +113,23 @@ internal sealed class TestScene : GameScene
         DrawMetric(centerX + 350, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
         DrawMetric(centerX + 525, metricsY, "FPS", Raylib.GetFPS().ToString());
 
-        DrawCentered("W  Acelerar     S  Frear e dar ré     A/D  Virar     ESPAÇO  Freio de mão     R  Voltar à largada     ESC  Sair",
+        DrawCentered("W  Acelerar    S  Frear e dar ré    A/D  Virar    ESPAÇO  Freio de mão    F3  Colisões    R  Largada    ESC  Sair",
             centerX, bottom + 106, 20, new Color(155, 162, 194, 255));
+    }
+
+    private void DrawCollisions(Vector2 origin)
+    {
+        var color = new Color(160, 255, 102, 255);
+        foreach (Wall wall in track.Walls)
+        {
+            Vector2 start = origin + wall.Start * PixelsPerMeter;
+            Vector2 end = origin + wall.End * PixelsPerMeter;
+            Raylib.DrawLineEx(start, end, 2f, color);
+            Raylib.DrawCircleV(start, 3f, color);
+        }
+
+        Raylib.DrawCircleLinesV(origin + car.PositionMeters * PixelsPerMeter,
+            TestCar.CollisionRadiusMeters * PixelsPerMeter, color);
     }
 
     private void DrawGripIndicator(int y)

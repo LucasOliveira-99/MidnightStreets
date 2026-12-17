@@ -7,6 +7,9 @@ namespace MidnightStreets.Vehicles;
 
 internal sealed class TestCar : GameObject
 {
+    // Metade da diagonal da carroceria de 4 × 1,8 m, arredondada para cima.
+    public const float CollisionRadiusMeters = 2.2f;
+
     public VehicleControls Controls { get; set; }
     public float GripLoss { get; private set; }
     public Vector2 VelocityMetersPerSecond { get; private set; }
@@ -31,6 +34,12 @@ internal sealed class TestCar : GameObject
         VelocityMetersPerSecond = velocity;
         AngleRadians = angle;
         PositionMeters += displacement;
+    }
+
+    public void ResolveWallCollisions(ReadOnlySpan<Wall> walls)
+    {
+        (PositionMeters, VelocityMetersPerSecond) = CollisionSystem.ResolveWalls(
+            PositionMeters, VelocityMetersPerSecond, CollisionRadiusMeters, walls);
     }
 
     public override void Draw(Vector2 centerPixels, float pixelsPerMeter)

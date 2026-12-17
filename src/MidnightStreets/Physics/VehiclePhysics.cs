@@ -6,7 +6,7 @@ internal static class VehiclePhysics
 {
     public const float MaxSpeedMetersPerSecond = 24f;
     public const float MaxReverseSpeedMetersPerSecond = 6f;
-    private const float StopThresholdMetersPerSecond = 0.001f;
+    public const float StopThresholdMetersPerSecond = 0.001f;
     private const float MaxStepSeconds = 1f / 120f;
 
     // Taxas de variação da velocidade em m/s².

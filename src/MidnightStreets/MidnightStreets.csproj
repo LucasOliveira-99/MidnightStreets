@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="MidnightStreets.Checks" />
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
   </ItemGroup>
 
