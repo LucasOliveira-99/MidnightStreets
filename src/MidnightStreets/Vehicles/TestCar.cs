@@ -1,28 +1,35 @@
 using System.Numerics;
 using MidnightStreets.Core;
+using MidnightStreets.Physics;
 using MidnightStreets.Rendering;
 
 namespace MidnightStreets.Vehicles;
 
 internal sealed class TestCar : GameObject
 {
-    private const float CycleSeconds = 8f;
     private const float LaneOffsetMeters = 2f;
-    private double elapsedSeconds;
+    private bool accelerate;
+    private bool brake;
+
+    public float SpeedMetersPerSecond { get; private set; }
 
     public TestCar()
     {
         PositionMeters = new Vector2(0f, LaneOffsetMeters);
     }
 
+    public void SetPedals(bool accelerate, bool brake)
+    {
+        this.accelerate = accelerate;
+        this.brake = brake;
+    }
+
     public override void Update(float deltaSeconds)
     {
-        // Trajetória de demonstração para verificar a posição e o giro do retângulo.
-        elapsedSeconds = (elapsedSeconds + deltaSeconds) % CycleSeconds;
-        float phase = MathF.Tau * (float)elapsedSeconds / CycleSeconds;
-        float swing = MathF.Sin(phase);
-        PositionMeters = new Vector2(4f * swing, LaneOffsetMeters * MathF.Cos(phase));
-        AngleRadians = -MathF.PI / 24f * swing;
+        var (speed, distance) = VehiclePhysics.AdvanceStraight(
+            SpeedMetersPerSecond, accelerate, brake, deltaSeconds);
+        SpeedMetersPerSecond = speed;
+        PositionMeters += new Vector2(distance, 0f);
     }
 
     public override void Draw(Vector2 centerPixels, float pixelsPerMeter)

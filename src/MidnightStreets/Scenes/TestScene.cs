@@ -1,4 +1,5 @@
 using MidnightStreets.Core;
+using MidnightStreets.Physics;
 using MidnightStreets.Vehicles;
 using Raylib_cs;
 
@@ -7,7 +8,6 @@ namespace MidnightStreets.Scenes;
 internal sealed class TestScene : GameScene
 {
     private const int StripeSpacing = 160;
-    private const float PixelsPerSecond = 240f;
     private const float PixelsPerMeter = 20f;
     private static readonly Color Midnight = new(12, 14, 28, 255);
     private static readonly Color Cyan = new(86, 235, 241, 255);
@@ -18,7 +18,6 @@ internal sealed class TestScene : GameScene
     private readonly GameWorld world;
     private double elapsedSeconds;
     private float lastDeltaSeconds;
-    private float stripeOffset;
 
     public TestScene()
     {
@@ -27,10 +26,12 @@ internal sealed class TestScene : GameScene
 
     public override void Update(float deltaSeconds)
     {
+        bool accelerate = Raylib.IsKeyDown(KeyboardKey.W) || Raylib.IsKeyDown(KeyboardKey.Up);
+        bool brake = Raylib.IsKeyDown(KeyboardKey.S) || Raylib.IsKeyDown(KeyboardKey.Down);
+        car.SetPedals(accelerate, brake);
         world.Update(deltaSeconds);
         lastDeltaSeconds = deltaSeconds;
         elapsedSeconds += deltaSeconds;
-        stripeOffset = (stripeOffset + PixelsPerSecond * deltaSeconds) % StripeSpacing;
     }
 
     public override void Draw()
@@ -45,17 +46,23 @@ internal sealed class TestScene : GameScene
         DrawCentered("MIDNIGHT STREETS", centerX + 5, centerY - 220, 70, Pink);
         DrawCentered("MIDNIGHT STREETS", centerX, centerY - 225, 70, White);
 
-        DrawStrip(width, centerY);
-        world.Draw(new(centerX, centerY), PixelsPerMeter);
+        // Na reta de teste, a faixa e a origem do mundo recuam junto com o avanço do carro.
+        float travelPixels = car.PositionMeters.X * PixelsPerMeter;
+        int stripeOffset = (int)MathF.Round(travelPixels) % StripeSpacing;
+        DrawStrip(width, centerY, stripeOffset);
+        world.Draw(new(centerX - travelPixels, centerY), PixelsPerMeter);
 
         int metricsY = centerY + 150;
-        DrawMetric(centerX - 500, metricsY, "POS X", $"{car.PositionMeters.X:F2} m");
-        DrawMetric(centerX - 300, metricsY, "POS Y", $"{car.PositionMeters.Y:F2} m");
-        DrawMetric(centerX - 100, metricsY, "ÂNGULO", $"{float.RadiansToDegrees(car.AngleRadians):F1}°");
-        DrawMetric(centerX + 100, metricsY, "TEMPO", $"{elapsedSeconds:F2} s");
-        DrawMetric(centerX + 300, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
-        DrawMetric(centerX + 500, metricsY, "FPS", Raylib.GetFPS().ToString());
-        DrawCentered("ESC  /  Sair", centerX, centerY + 290, 20, new Color(155, 162, 194, 255));
+        DrawMetric(centerX - 525, metricsY, "POS X", $"{car.PositionMeters.X:F2} m");
+        DrawMetric(centerX - 350, metricsY, "POS Y", $"{car.PositionMeters.Y:F2} m");
+        DrawMetric(centerX - 175, metricsY, "ÂNGULO", $"{float.RadiansToDegrees(car.AngleRadians):F1}°");
+        DrawSpeedometer(centerX, metricsY, car.SpeedMetersPerSecond);
+        DrawMetric(centerX + 175, metricsY, "TEMPO", $"{elapsedSeconds:F2} s");
+        DrawMetric(centerX + 350, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
+        DrawMetric(centerX + 525, metricsY, "FPS", Raylib.GetFPS().ToString());
+
+        DrawCentered("W ou CIMA  /  Acelerar      S ou BAIXO  /  Frear      ESC  /  Sair",
+            centerX, centerY + 290, 20, new Color(155, 162, 194, 255));
     }
 
     private static void DrawSkyline(int width, int horizon)
@@ -75,16 +82,27 @@ internal sealed class TestScene : GameScene
         }
     }
 
-    private void DrawStrip(int width, int centerY)
+    private static void DrawStrip(int width, int centerY, int stripeOffset)
     {
         Raylib.DrawRectangle(0, centerY - 88, width, 176, new Color(36, 38, 62, 255));
         Raylib.DrawRectangle(0, centerY - 88, width, 6, Pink);
         Raylib.DrawRectangle(0, centerY + 82, width, 6, Cyan);
 
-        for (int x = -(int)stripeOffset; x < width; x += StripeSpacing)
+        for (int x = -stripeOffset; x < width; x += StripeSpacing)
         {
             Raylib.DrawRectangle(x, centerY - 4, 88, 8, White);
         }
+    }
+
+    private static void DrawSpeedometer(int x, int y, float speedMetersPerSecond)
+    {
+        DrawMetric(x, y, "VELOCIDADE", $"{speedMetersPerSecond * 3.6f:F1} km/h");
+
+        const int barWidth = 160;
+        int left = x - barWidth / 2;
+        float ratio = speedMetersPerSecond / VehiclePhysics.MaxSpeedMetersPerSecond;
+        Raylib.DrawRectangle(left, y + 80, barWidth, 6, new Color(36, 38, 62, 255));
+        Raylib.DrawRectangle(left, y + 80, (int)MathF.Round(barWidth * ratio), 6, Pink);
     }
 
     private static void DrawMetric(int x, int y, string label, string value)
