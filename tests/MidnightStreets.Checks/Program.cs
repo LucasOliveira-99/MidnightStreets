@@ -64,7 +64,7 @@ Check(impact.Position.Y >= 2.01f - 0.00002f, "Um canto do carro atravessou a cur
 var track = new Track();
 Check(track.Walls.Length == track.InnerBoundary.Count + track.OuterBoundary.Count,
     "Contornos incompletos");
-foreach (Wall wall in track.Walls)
+foreach (Wall wall in track.Walls.Span)
 {
     Vector2 edge = wall.End - wall.Start;
     Vector2 right = Vector2.Normalize(new Vector2(-edge.Y, edge.X));
@@ -80,7 +80,7 @@ foreach (Wall wall in track.Walls)
 
 foreach (int side in new[] { -1, 1 })
 {
-    var car = new TestCar();
+    var car = new TestCar(track.Walls);
     Vector2 direction = track.StartRight * side;
 
     // Percorre a reta encostado de lado, sem perder velocidade nem ser empurrado.
@@ -90,7 +90,6 @@ foreach (int side in new[] { -1, 1 })
     for (int i = 0; i < 90; i++)
     {
         car.Update(1f / 60f);
-        car.ResolveWallCollisions(track.Walls);
         Check(MathF.Abs(Vector2.Dot(car.PositionMeters - start, direction)) < 0.0001f,
             "A parede deslocou o carro em movimento paralelo");
     }
@@ -103,7 +102,6 @@ foreach (int side in new[] { -1, 1 })
     {
         car.Controls = new VehicleControls(i < 120, i >= 120, 0f, false);
         car.Update(1f / 60f);
-        car.ResolveWallCollisions(track.Walls);
         float offset = Vector2.Dot(car.PositionMeters - track.StartLineCenter, direction);
         Check(offset <= limit + 0.0001f, "O carro atravessou a parede");
         if (i == 119)
@@ -118,4 +116,75 @@ foreach (int side in new[] { -1, 1 })
         "Não foi possível recuar após o impacto");
 }
 
-Console.WriteLine($"Colisões verificadas nas {track.Walls.Length} paredes do circuito.");
+// O canto dianteiro toca os dois segmentos. A separação pode usar os eixos
+// do carro, mas o deslizamento deve seguir a curva sem bloquear o avanço.
+Vector2 joint = new(1.98f, 0.885f);
+Wall[] curve = [new(joint, joint + new Vector2(-1.68f, 1.08f)), new(joint + new Vector2(1.6f, -1.2f), joint)];
+Vector2 incoming = new(20, -10);
+var glancing = CollisionSystem.ResolveWalls(CarAt(0, 0), incoming, curve);
+Check(glancing.Velocity.X > 17f && glancing.Velocity.Length() < incoming.Length(),
+    "A junção interrompeu o deslizamento ou acrescentou energia");
+
+// Depois de 3 s, o carro percorreu 36 m e atingiu 24 m/s. Um salto de
+// 0,1 s sem subpassos levaria o centro 0,35 m para o outro lado da parede.
+Wall[] straight = [new(new(-100, 0), new(100, 0))];
+foreach (int turn in new[] { -1, 1 })
+{
+    var car = new TestCar(straight);
+    car.PlaceAt(new(0, 38.05f), -MathF.PI / 2f);
+    car.Controls = new VehicleControls(true, false, 0f, false);
+    for (int i = 0; i < 180; i++)
+    {
+        car.Update(1f / 60f);
+    }
+    Check(MathF.Abs(car.SpeedMetersPerSecond - VehiclePhysics.MaxSpeedMetersPerSecond) < 0.001f,
+        "O teste de impacto não chegou à velocidade máxima");
+    car.Update(0.1f);
+    Check(MathF.Abs(car.PositionMeters.Y - 2f) < 0.0001f && car.VelocityMetersPerSecond == Vector2.Zero,
+        "O impacto em velocidade máxima atravessou a parede ou gerou rebote");
+
+    car.Controls = new VehicleControls(true, false, turn, false);
+    for (int i = 0; i < 150; i++)
+    {
+        car.Update(1f / 60f);
+        Check(car.PositionMeters.Y >= car.Hitbox.HalfExtent(Vector2.UnitY) - 0.0001f,
+            "Um canto atravessou a parede ao esterçar");
+    }
+    Check(car.PositionMeters.X * turn > 5f && car.VelocityMetersPerSecond.Y > 0f,
+        "O carro ficou preso após o impacto frontal");
+}
+
+// O carro deve deslizar pela emenda da primeira curva e só parar quando
+// a parede estiver de frente para ele. A colisão não pode engatar a ré.
+var driver = new TestCar(track.Walls);
+driver.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
+driver.Controls = new VehicleControls(true, false, 0f, false);
+for (int i = 0; i < 900; i++)
+{
+    driver.Update(1f / 60f);
+    Check(!driver.IsReversing, "A parede inverteu o sentido da marcha");
+    Check(driver.SpeedMetersPerSecond <= VehiclePhysics.MaxSpeedMetersPerSecond + 0.0001f,
+        "O impacto aumentou a velocidade além do limite");
+    if (i == 299)
+    {
+        Check(driver.SpeedMetersPerSecond > 18f, "A emenda da curva interrompeu o deslizamento");
+    }
+}
+Check(driver.VelocityMetersPerSecond == Vector2.Zero, "O carro oscilou contra a parede");
+float stoppedAngle = driver.AngleRadians;
+driver.Controls = new VehicleControls(true, false, -1f, true);
+driver.Update(1f / 60f);
+Check(driver.AngleRadians == stoppedAngle, "O carro girou parado com o freio de mão");
+
+// O reset não pode manter a assistência de esterço da última colisão.
+var reset = new TestCar(straight);
+reset.PlaceAt(new(0, 2), -MathF.PI / 2f);
+reset.Controls = new VehicleControls(true, false, 0f, false);
+reset.Update(1f / 60f);
+reset.PlaceAt(new(0, 10), -MathF.PI / 2f);
+reset.Controls = new VehicleControls(true, false, -1f, false);
+reset.Update(1f / 60f);
+Check(MathF.Abs(reset.AngleRadians + MathF.PI / 2f) < 0.001f,
+    "O contato com a parede persistiu depois do reset");
+
+Console.WriteLine($"Colisões e resposta a impactos verificadas nas {track.Walls.Length} paredes do circuito.");

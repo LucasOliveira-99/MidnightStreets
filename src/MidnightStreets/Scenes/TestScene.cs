@@ -17,7 +17,7 @@ internal sealed class TestScene : GameScene
     private static readonly Color Pink = new(255, 95, 153, 255);
     private static readonly Color White = new(240, 243, 255, 255);
 
-    private readonly TestCar car = new();
+    private readonly TestCar car;
     private readonly Track track = new();
     private readonly CameraController camera = new();
     private readonly GameWorld world;
@@ -28,6 +28,7 @@ internal sealed class TestScene : GameScene
 
     public TestScene()
     {
+        car = new TestCar(track.Walls);
         world = new GameWorld(car);
         ReturnToStart();
     }
@@ -60,12 +61,10 @@ internal sealed class TestScene : GameScene
         float steering = (right ? 1f : 0f) - (left ? 1f : 0f);
         car.Controls = new VehicleControls(accelerate, brakeOrReverse, steering, handbrake);
 
-        // Na velocidade máxima de 24 m/s, o carro percorre até 0,4 m entre contatos.
         accumulatorSeconds += deltaSeconds;
         while (accumulatorSeconds >= SimulationStepSeconds)
         {
             world.Update((float)SimulationStepSeconds);
-            car.ResolveWallCollisions(track.Walls);
             camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, (float)SimulationStepSeconds);
             accumulatorSeconds -= SimulationStepSeconds;
         }
@@ -120,7 +119,7 @@ internal sealed class TestScene : GameScene
     private void DrawCollisions(Vector2 origin)
     {
         var color = new Color(160, 255, 102, 255);
-        foreach (Wall wall in track.Walls)
+        foreach (Wall wall in track.Walls.Span)
         {
             Vector2 start = origin + wall.Start * PixelsPerMeter;
             Vector2 end = origin + wall.End * PixelsPerMeter;

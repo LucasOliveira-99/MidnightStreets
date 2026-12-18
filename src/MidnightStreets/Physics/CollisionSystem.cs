@@ -7,6 +7,8 @@ internal static class CollisionSystem
     // Margem para o arredondamento de float ao projetar pontos nas diagonais da pista.
     private const float ToleranceMeters = 0.00002f;
     private const int MaxContactPasses = 4;
+    // Inclui as emendas de até 5° dos arcos da pista e exclui quinas fechadas.
+    private const float SmoothJoinMinDot = 0.99f;
 
     public static bool TryGetContact(Wall wall, OrientedBox box,
         out Vector2 normal, out float penetration)
@@ -55,17 +57,21 @@ internal static class CollisionSystem
         return true;
     }
 
-    public static (Vector2 Position, Vector2 Velocity) ResolveWalls(
+    public static (Vector2 Position, Vector2 Velocity, Vector2 BlockingNormal) ResolveWalls(
         OrientedBox box, Vector2 velocity, ReadOnlySpan<Wall> walls)
     {
         // Nas curvas, a mesma face do carro pode tocar vários segmentos curtos.
         // Corrige o contato mais profundo e reavalia os vizinhos após cada deslocamento.
+        Vector2 blockingNormal = Vector2.Zero;
+        float strongestImpact = 0f;
+        bool wasReversing = Vector2.Dot(velocity, box.Forward) < 0f;
         int previous = -1;
         for (int pass = 0; pass < MaxContactPasses; pass++)
         {
             int closest = -1;
             float depth = 0f;
-            Vector2 normal = Vector2.Zero;
+            Vector2 separation = Vector2.Zero;
+            Vector2 surfaceNormal = Vector2.Zero;
             for (int i = 0; i < walls.Length; i++)
             {
                 if (i == previous || !TryGetContact(walls[i], box,
@@ -74,17 +80,21 @@ internal static class CollisionSystem
                     continue;
                 }
 
-                if (penetration == 0f && Vector2.Dot(velocity, candidateNormal) >= 0f)
+                if (closest >= 0 && penetration <= depth)
                 {
                     continue;
                 }
 
-                if (closest < 0 || penetration > depth)
+                Vector2 surface = GetSurfaceNormal(walls, i, candidateNormal, box.Center);
+                if (penetration == 0f && Vector2.Dot(velocity, surface) >= 0f)
                 {
-                    closest = i;
-                    depth = penetration;
-                    normal = candidateNormal;
+                    continue;
                 }
+
+                closest = i;
+                depth = penetration;
+                separation = candidateNormal;
+                surfaceNormal = surface;
             }
 
             if (closest < 0)
@@ -92,13 +102,21 @@ internal static class CollisionSystem
                 break;
             }
 
-            box = box with { Center = box.Center + normal * depth };
-            float normalSpeed = Vector2.Dot(velocity, normal);
-            if (normalSpeed < 0f)
+            box = box with { Center = box.Center + separation * depth };
+            float incomingSpeed = -Vector2.Dot(velocity, surfaceNormal);
+            if (incomingSpeed > 0f)
             {
-                velocity -= normal * normalSpeed;
-                // Um resíduo numérico após um choque frontal pode indicar ré no painel.
-                if (velocity.Length() < VehiclePhysics.StopThresholdMetersPerSecond)
+                if (incomingSpeed > strongestImpact)
+                {
+                    strongestImpact = incomingSpeed;
+                    blockingNormal = surfaceNormal;
+                }
+
+                // Impacto inelástico. Preserva o deslizamento, mas uma mudança
+                // de normal na curva não deve engatar a ré nem inverter a tração.
+                velocity += surfaceNormal * incomingSpeed;
+                if (velocity.Length() < VehiclePhysics.StopThresholdMetersPerSecond
+                    || (Vector2.Dot(velocity, box.Forward) < 0f) != wasReversing)
                 {
                     velocity = Vector2.Zero;
                 }
@@ -107,6 +125,31 @@ internal static class CollisionSystem
             previous = closest;
         }
 
-        return (box.Center, velocity);
+        return (box.Center, velocity, blockingNormal);
+    }
+
+    private static Vector2 GetSurfaceNormal(ReadOnlySpan<Wall> walls, int index, Vector2 separation, Vector2 center)
+    {
+        // Na emenda de dois segmentos quase alinhados, o eixo de menor penetração
+        // pode ser a frente do carro. Usá-lo como freio interromperia o deslizamento.
+        Wall wall = walls[index];
+        if (separation == wall.Normal || separation == -wall.Normal || wall.Normal == Vector2.Zero)
+        {
+            return separation;
+        }
+
+        Vector2 end = Vector2.Dot(separation, wall.HalfEdge) < 0f ? wall.Start : wall.End;
+        for (int i = 0; i < walls.Length; i++)
+        {
+            Wall neighbor = walls[i];
+            if (i != index && (neighbor.Start == end || neighbor.End == end)
+                && Vector2.Dot(wall.Normal, neighbor.Normal) >= SmoothJoinMinDot)
+            {
+                Vector2 normal = Vector2.Normalize(wall.Normal + neighbor.Normal);
+                return Vector2.Dot(center - end, normal) < 0f ? -normal : normal;
+            }
+        }
+
+        return separation;
     }
 }

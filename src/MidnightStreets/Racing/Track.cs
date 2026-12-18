@@ -16,7 +16,7 @@ internal sealed class Track
     // Cada contorno fecha ligando o último ponto ao primeiro.
     public IReadOnlyList<Vector2> InnerBoundary => innerBoundary;
     public IReadOnlyList<Vector2> OuterBoundary => outerBoundary;
-    public ReadOnlySpan<Wall> Walls => walls;
+    public ReadOnlyMemory<Wall> Walls => walls;
     public Vector2 StartLineCenter { get; }
     public Vector2 StartDirection { get; }
     public Vector2 StartRight => new(-StartDirection.Y, StartDirection.X);

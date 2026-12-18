@@ -18,6 +18,7 @@ internal static class VehiclePhysics
 
     private const float TurnRadiusMeters = 8f;
     private const float MaxTurnRadiansPerSecond = 2.5f;
+    private const float WallExitTurnRadiansPerSecond = MaxTurnRadiansPerSecond / 2f;
     private const float NormalGripPerSecond = 12f;
     private const float DriftGripPerSecond = 3f;
     private const float GripResponsePerSecond = 8f;
@@ -40,7 +41,8 @@ internal static class VehiclePhysics
     }
 
     public static (Vector2 Velocity, float Angle, Vector2 Displacement, float GripLoss) Advance(
-        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds)
+        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds,
+        Vector2 blockingNormal = default)
     {
         if (deltaSeconds <= 0f)
         {
@@ -54,7 +56,7 @@ internal static class VehiclePhysics
         Vector2 displacement = Vector2.Zero;
         for (int i = 0; i < steps; i++)
         {
-            var step = AdvanceStep(velocity, angle, gripLoss, controls, stepSeconds);
+            var step = AdvanceStep(velocity, angle, gripLoss, controls, stepSeconds, blockingNormal);
             velocity = step.Velocity;
             angle = step.Angle;
             gripLoss = step.GripLoss;
@@ -65,7 +67,8 @@ internal static class VehiclePhysics
     }
 
     private static (Vector2 Velocity, float Angle, Vector2 Displacement, float GripLoss) AdvanceStep(
-        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds)
+        Vector2 velocity, float angle, float gripLoss, VehicleControls controls, float deltaSeconds,
+        Vector2 blockingNormal)
     {
         float speed = velocity.Length();
         if (IsReversing(velocity, angle))
@@ -87,7 +90,16 @@ internal static class VehiclePhysics
         // A distância assinada inverte o giro em ré e impede girar parado.
         float steering = Math.Clamp(controls.Steering, -1f, 1f) * (1f + DriftSteeringBoost * averageLoss);
         float maxTurn = MaxTurnRadiansPerSecond * deltaSeconds;
-        float turn = steering * Math.Clamp(distance / TurnRadiusMeters, -maxTurn, maxTurn);
+        float turn = Math.Clamp(distance / TurnRadiusMeters, -maxTurn, maxTurn);
+
+        // Contra a parede, a distância percorrida pode ser quase zero.
+        if (CanSteerOffWall(blockingNormal, angle, nextSpeed, controls))
+        {
+            float minTurn = WallExitTurnRadiansPerSecond * deltaSeconds;
+            turn = MathF.CopySign(MathF.Max(MathF.Abs(turn), minTurn), nextSpeed);
+        }
+
+        turn *= steering;
         float nextAngle = MathF.IEEERemainder(angle + turn, MathF.Tau);
 
         // Na ré, o sinal da velocidade já inverte o movimento.
@@ -107,6 +119,27 @@ internal static class VehiclePhysics
     }
 
     private static Vector2 Forward(float angle) => new(MathF.Cos(angle), MathF.Sin(angle));
+
+    private static bool CanSteerOffWall(Vector2 normal, float angle, float speed, VehicleControls controls)
+    {
+        if (normal == Vector2.Zero || controls.Steering == 0f || controls.Handbrake
+            || controls.Accelerate == controls.BrakeOrReverse)
+        {
+            return false;
+        }
+
+        float drive = controls.Accelerate ? 1f : -1f;
+        Vector2 heading = Forward(angle);
+        if (drive * speed <= 0f || drive * Vector2.Dot(heading, normal) >= 0f)
+        {
+            return false;
+        }
+
+        // Em um impacto quase frontal, os dois lados servem para sair.
+        // Nos demais casos, ajuda somente a curva que afasta o carro da parede.
+        float side = Vector2.Dot(new Vector2(-heading.Y, heading.X), normal);
+        return MathF.Abs(side) < 0.1f || controls.Steering * side > 0f;
+    }
 
     private static float UpdateGripLoss(float loss, bool handbrake, float speed, float nextSpeed, float deltaSeconds)
     {
