@@ -15,13 +15,18 @@ internal sealed class TestScene : GameScene
     private static readonly Color Midnight = new(12, 14, 28, 255);
     private static readonly Color Cyan = new(86, 235, 241, 255);
     private static readonly Color Pink = new(255, 95, 153, 255);
+    private static readonly Color Violet = new(188, 137, 255, 255);
     private static readonly Color White = new(240, 243, 255, 255);
 
     private readonly TestCar car;
     private readonly Track track = new();
     private readonly RaceManager race;
+    private readonly TestCar opponent;
+    private readonly OpponentDriver opponentDriver;
+    private readonly RaceManager opponentRace;
     private readonly CameraController camera = new();
     private readonly GameWorld world;
+    private bool opponentReleased;
     private bool showDebug;
     private double accumulatorSeconds;
     private float lastDeltaSeconds;
@@ -30,7 +35,10 @@ internal sealed class TestScene : GameScene
     {
         race = new RaceManager(track);
         car = new TestCar(track.Walls);
-        world = new GameWorld(car);
+        opponent = new TestCar(track.Walls) { Paint = Violet };
+        opponentDriver = new OpponentDriver(track);
+        opponentRace = new RaceManager(track);
+        world = new GameWorld(opponent, car);
         ReturnToStart();
     }
 
@@ -40,6 +48,10 @@ internal sealed class TestScene : GameScene
         lastDeltaSeconds = 0f;
         race.Reset();
         car.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
+        opponentReleased = false;
+        opponentRace.Reset();
+        opponent.PlaceAt(track.GridPosition(1), track.SpawnAngleRadians);
+        opponentDriver.Reset(opponent.PositionMeters);
         camera.SnapTo(car.PositionMeters);
     }
 
@@ -73,17 +85,45 @@ internal sealed class TestScene : GameScene
         accumulatorSeconds += deltaSeconds;
         while (accumulatorSeconds >= SimulationStepSeconds)
         {
-            Vector2 previous = car.PositionMeters;
-            world.Update((float)SimulationStepSeconds);
-            race.Update(previous, car.PositionMeters, car.Hitbox.Forward, SimulationStepSeconds);
-            camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, (float)SimulationStepSeconds);
+            SimulateStep();
             accumulatorSeconds -= SimulationStepSeconds;
             if (race.IsFinished)
             {
                 car.Stop();
+                opponent.Stop();
                 break;
             }
         }
+    }
+
+    private void SimulateStep()
+    {
+        if (car.Controls.Accelerate && !car.Controls.BrakeOrReverse && !car.Controls.Handbrake)
+        {
+            opponentReleased = true;
+        }
+
+        bool driving = opponentReleased && !opponentRace.IsFinished;
+        if (driving)
+        {
+            opponentDriver.UpdateControls(opponent, (float)SimulationStepSeconds);
+        }
+
+        // Uma eventual recuperação do rival não conta como passagem de checkpoint.
+        Vector2 previous = car.PositionMeters;
+        Vector2 opponentPrevious = opponent.PositionMeters;
+        world.Update((float)SimulationStepSeconds);
+        race.Update(previous, car.PositionMeters, car.Hitbox.Forward, SimulationStepSeconds);
+        if (driving)
+        {
+            opponentRace.Update(opponentPrevious, opponent.PositionMeters, opponent.Hitbox.Forward, SimulationStepSeconds);
+            if (opponentRace.IsFinished)
+            {
+                opponent.Stop();
+            }
+        }
+
+        camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, (float)SimulationStepSeconds);
     }
 
     public override void Draw()
@@ -107,6 +147,7 @@ internal sealed class TestScene : GameScene
         TrackRenderer.Draw(track, origin, PixelsPerMeter);
         if (showDebug)
         {
+            DrawWaypoints(origin);
             DrawCheckpoints(origin);
         }
         world.Draw(origin, PixelsPerMeter);
@@ -136,6 +177,21 @@ internal sealed class TestScene : GameScene
 
         DrawCentered("W  Acelerar    S  Frear e dar ré    A/D  Virar    ESPAÇO  Freio de mão    F3  Guias    R  Reiniciar    ESC  Sair",
             centerX, bottom + 106, 20, new Color(155, 162, 194, 255));
+    }
+
+    private void DrawWaypoints(Vector2 origin)
+    {
+        foreach (Vector2 waypoint in track.Waypoints)
+        {
+            Raylib.DrawCircleV(origin + waypoint * PixelsPerMeter, 2.5f, Violet);
+        }
+
+        if (!opponentRace.IsFinished && !race.IsFinished)
+        {
+            Vector2 target = origin + opponentDriver.Target * PixelsPerMeter;
+            Raylib.DrawLineEx(origin + opponent.PositionMeters * PixelsPerMeter, target, 2f, Violet);
+            Raylib.DrawCircleLinesV(target, 7f, Violet);
+        }
     }
 
     private void DrawCheckpoints(Vector2 origin)
@@ -175,6 +231,14 @@ internal sealed class TestScene : GameScene
                 : race.HasStarted && i == race.PassedCheckpoints ? Pink : new Color(47, 50, 75, 255);
             Raylib.DrawRectangle(left, y + 72, right - left, 6, color);
         }
+
+        Raylib.DrawRectangle(x, y + 98, 244, 42, Midnight);
+        VehicleRenderer.Draw(new(x + 32, y + 119), TestCar.SizeMeters, 0f, 8f, opponent.Paint);
+        Raylib.DrawText("RIVAL", x + 60, y + 109, 20, Violet);
+        string rivalStatus = !opponentReleased ? "GRID"
+            : opponentRace.IsFinished ? "CHEGOU"
+            : $"{opponentRace.CurrentLap} / {RaceManager.TotalLaps}";
+        Raylib.DrawText(rivalStatus, x + 228 - Raylib.MeasureText(rivalStatus, 20), y + 109, 20, White);
     }
 
     private void DrawFinish(int x, int y)
@@ -198,7 +262,12 @@ internal sealed class TestScene : GameScene
             Raylib.DrawCircleV(start, 3f, color);
         }
 
-        OrientedBox box = car.Hitbox;
+        DrawHitbox(origin, opponent.Hitbox, Violet);
+        DrawHitbox(origin, car.Hitbox, color);
+    }
+
+    private static void DrawHitbox(Vector2 origin, OrientedBox box, Color color)
+    {
         Vector2 center = origin + box.Center * PixelsPerMeter;
         Vector2 front = box.Forward * (box.HalfSize.X * PixelsPerMeter);
         Vector2 side = box.Right * (box.HalfSize.Y * PixelsPerMeter);

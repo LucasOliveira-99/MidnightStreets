@@ -99,11 +99,9 @@ internal static class TrackRenderer
             }
         }
 
-        // A primeira marca enquadra o carro na posição inicial.
-        Vector2 first = origin + track.SpawnPosition * scale;
         for (int i = 0; i < 4; i++)
         {
-            Vector2 slot = first - forward * (i * 7f * scale) - right * (i % 2 * Track.WidthMeters / 2f * scale);
+            Vector2 slot = origin + track.GridPosition(i) * scale;
             Vector2 front = slot + forward * (2.6f * scale);
             Vector2 side = right * (1.65f * scale);
             Vector2 arm = forward * (1.6f * scale);

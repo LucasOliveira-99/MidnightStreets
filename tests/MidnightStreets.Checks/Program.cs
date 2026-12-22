@@ -264,3 +264,74 @@ race.Reset();
 Check(!race.IsFinished && !race.HasStarted && race.CompletedLaps == 0 && race.CurrentLap == 1
     && race.PassedCheckpoints == 0 && race.ElapsedSeconds == 0, "O reinício após a chegada deixou estado residual");
 Console.WriteLine("Largada, checkpoints, três voltas, chegada e reinício verificados.");
+
+static void CheckOpponent(Track circuit)
+{
+    var route = circuit.Waypoints;
+    Check(route.Count > 1, "Traçado do rival vazio");
+    for (int i = 0; i < route.Count; i++)
+    {
+        float spacing = Vector2.Distance(route[i], route[(i + 1) % route.Count]);
+        Check(spacing is > 0f and <= 4.0001f, $"Espaçamento incorreto após o waypoint {i}");
+    }
+
+    const float dt = 1f / 60f;
+    var rival = new TestCar(circuit.Walls);
+    var pilot = new OpponentDriver(circuit);
+    var progress = new RaceManager(circuit);
+    Vector2 grid = circuit.GridPosition(1);
+    Check(Vector2.Dot(grid - circuit.SpawnPosition, circuit.StartDirection) < -TestCar.SizeMeters.X,
+        "A segunda vaga deve ficar atrás da primeira");
+    rival.PlaceAt(grid, circuit.SpawnAngleRadians);
+    pilot.Reset(grid);
+    Vector2 firstTarget = pilot.Target;
+    int crossings = 0;
+    bool braked = false;
+    for (int step = 0; step < 90 * 60 && !progress.IsFinished; step++)
+    {
+        Vector2 previous = rival.PositionMeters;
+        pilot.UpdateControls(rival, dt);
+        Check(rival.PositionMeters == previous, "O rival precisou de reposicionamento durante a corrida");
+        braked |= rival.Controls.BrakeOrReverse;
+        rival.Update(dt);
+        Check(!rival.IsReversing && rival.SpeedMetersPerSecond <= VehiclePhysics.MaxSpeedMetersPerSecond + 0.0001f,
+            "O rival deu ré ou excedeu o limite de velocidade durante a corrida");
+        int passed = progress.PassedCheckpoints;
+        progress.Update(previous, rival.PositionMeters, rival.Hitbox.Forward, dt);
+        if (progress.PassedCheckpoints > passed)
+        {
+            crossings++;
+        }
+    }
+    Check(progress.IsFinished && crossings == circuit.Checkpoints.Count * RaceManager.TotalLaps && braked,
+        "O rival deve frear nas curvas e completar todas as voltas com os checkpoints em ordem");
+
+    // Simula um bloqueio mantendo o carro imóvel enquanto o piloto tenta sair.
+    rival.PlaceAt(grid, circuit.SpawnAngleRadians);
+    pilot.Reset(grid);
+    Check(pilot.Target == firstTarget, "O reinício não restaurou o alvo do rival");
+    int reverseSteps = 0;
+    for (int step = 0; step < 4 * 60; step++)
+    {
+        pilot.UpdateControls(rival, dt);
+        if (rival.Controls.BrakeOrReverse)
+        {
+            reverseSteps++;
+        }
+    }
+    Check(reverseSteps == 45 && rival.Controls.Accelerate && rival.PositionMeters == grid,
+        "O rival deve tentar 0,75 s de ré e voltar a acelerar antes de ser reposicionado");
+    for (int step = 0; step < 60; step++)
+    {
+        pilot.UpdateControls(rival, dt);
+    }
+    Check(route.Contains(rival.PositionMeters) && Vector2.Dot(rival.PositionMeters - grid, circuit.StartDirection) <= 0f,
+        "A recuperação deve usar o último waypoint sem adiantar o carro");
+    foreach (Wall wall in circuit.Walls.Span)
+    {
+        Check(!CollisionSystem.TryGetContact(wall, rival.Hitbox, out _, out _), "Rival reposicionado em uma parede");
+    }
+}
+
+CheckOpponent(track);
+Console.WriteLine("Waypoints, três voltas do rival e recuperação em caso de bloqueio verificados.");

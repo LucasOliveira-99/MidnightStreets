@@ -2,6 +2,7 @@ using System.Numerics;
 using MidnightStreets.Core;
 using MidnightStreets.Physics;
 using MidnightStreets.Rendering;
+using Raylib_cs;
 
 namespace MidnightStreets.Vehicles;
 
@@ -10,6 +11,7 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
     public static readonly Vector2 SizeMeters = new(4f, 1.8f);
     private Vector2 blockingNormal;
 
+    public Color Paint { get; init; } = new(255, 193, 67, 255);
     public OrientedBox Hitbox => new(PositionMeters, SizeMeters, AngleRadians);
     public VehicleControls Controls { get; set; }
     public float GripLoss { get; private set; }
@@ -61,6 +63,6 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
 
     public override void Draw(Vector2 centerPixels, float pixelsPerMeter)
     {
-        VehicleRenderer.Draw(centerPixels, SizeMeters, AngleRadians, pixelsPerMeter);
+        VehicleRenderer.Draw(centerPixels, SizeMeters, AngleRadians, pixelsPerMeter, Paint);
     }
 }

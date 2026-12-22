@@ -5,10 +5,9 @@ namespace MidnightStreets.Rendering;
 
 internal static class VehicleRenderer
 {
-    public static void Draw(Vector2 centerPixels, Vector2 sizeMeters, float angleRadians, float pixelsPerMeter)
+    public static void Draw(Vector2 centerPixels, Vector2 sizeMeters, float angleRadians, float pixelsPerMeter, Color body)
     {
         float degrees = float.RadiansToDegrees(angleRadians);
-        var body = new Color(255, 193, 67, 255);
         var glass = new Color(30, 40, 67, 255);
 
         // Cada retângulo usa o mesmo pivô. As medidas locais partem do centro do carro.

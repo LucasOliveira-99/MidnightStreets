@@ -7,23 +7,32 @@ internal sealed class Track
 {
     public const float WidthMeters = 12f;
     private const float MaxArcStepRadians = MathF.PI / 36f;
+    private const float MaxWaypointSpacingMeters = 4f;
 
     private readonly List<Vector2> innerBoundary = [];
     private readonly List<Vector2> outerBoundary = [];
+    private readonly List<Vector2> waypoints = [];
     private readonly Wall[] walls;
 
     // Os pontos de mesmo índice formam uma seção transversal da pista em metros.
     // Cada contorno fecha ligando o último ponto ao primeiro.
     public IReadOnlyList<Vector2> InnerBoundary => innerBoundary;
     public IReadOnlyList<Vector2> OuterBoundary => outerBoundary;
+    public IReadOnlyList<Vector2> Waypoints => waypoints;
     public ReadOnlyMemory<Wall> Walls => walls;
     public IReadOnlyList<Checkpoint> Checkpoints { get; }
     public Checkpoint StartLine { get; }
     public Vector2 StartLineCenter => StartLine.Center;
     public Vector2 StartDirection => StartLine.Direction;
     public Vector2 StartRight => new(-StartDirection.Y, StartDirection.X);
-    public Vector2 SpawnPosition => StartLineCenter - StartDirection * 6f + StartRight * (WidthMeters / 4f);
+    public Vector2 SpawnPosition => GridPosition(0);
     public float SpawnAngleRadians => MathF.Atan2(StartDirection.Y, StartDirection.X);
+
+    public Vector2 GridPosition(int slot)
+    {
+        float lateral = (slot % 2 == 0 ? 1f : -1f) * (WidthMeters / 4f);
+        return StartLineCenter - StartDirection * (6f + slot * 7f) + StartRight * lateral;
+    }
 
     public Track()
     {
@@ -69,6 +78,16 @@ internal sealed class Track
             int next = (i + 1) % innerBoundary.Count;
             walls[2 * i] = new Wall(innerBoundary[i], innerBoundary[next]);
             walls[2 * i + 1] = new Wall(outerBoundary[next], outerBoundary[i]);
+
+            // Preserva as seções das curvas e divide as retas longas. O fim de
+            // cada trecho já é o início do próximo, inclusive no fechamento.
+            Vector2 from = (innerBoundary[i] + outerBoundary[i]) * 0.5f;
+            Vector2 to = (innerBoundary[next] + outerBoundary[next]) * 0.5f;
+            int parts = (int)MathF.Ceiling(Vector2.Distance(from, to) / MaxWaypointSpacingMeters);
+            for (int part = 0; part < parts; part++)
+            {
+                waypoints.Add(Vector2.Lerp(from, to, (float)part / parts));
+            }
         }
     }
 
