@@ -4,6 +4,7 @@ namespace MidnightStreets.Core;
 
 internal abstract class GameObject
 {
+    public bool IsActive { get; protected set; } = true;
     public Vector2 PositionMeters { get; protected set; }
     public float AngleRadians { get; protected set; }
 

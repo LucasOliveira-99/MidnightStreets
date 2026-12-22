@@ -1,4 +1,5 @@
 using System.Numerics;
+using MidnightStreets.Core;
 using MidnightStreets.Physics;
 using MidnightStreets.Racing;
 using MidnightStreets.Vehicles;
@@ -331,7 +332,181 @@ static void CheckOpponent(Track circuit)
     {
         Check(!CollisionSystem.TryGetContact(wall, rival.Hitbox, out _, out _), "Rival reposicionado em uma parede");
     }
+
+    var blocker = new TestCar(circuit.Walls);
+    blocker.PlaceAt(rival.PositionMeters, rival.AngleRadians);
+    rival.PlaceAt(grid, circuit.SpawnAngleRadians);
+    pilot.Reset(grid);
+    TestCar[] traffic = [blocker, rival];
+    for (int step = 0; step < 5 * 60; step++)
+    {
+        pilot.UpdateControls(rival, dt, traffic);
+    }
+    Check(rival.PositionMeters != grid
+        && !CollisionSystem.TryGetContact(rival.Hitbox, blocker.Hitbox, out _, out _)
+        && MathF.Abs(Vector2.Dot(rival.PositionMeters - blocker.PositionMeters, circuit.StartDirection)) < 0.001f,
+        "Com o waypoint ocupado, o rival deve encontrar espaço na mesma seção");
 }
 
 CheckOpponent(track);
 Console.WriteLine("Waypoints, três voltas do rival e recuperação em caso de bloqueio verificados.");
+
+static void CheckCarImpacts()
+{
+    var box = CarAt(0, 0);
+    Check(!CollisionSystem.TryGetContact(box, CarAt(0, 1.81f), out _, out _),
+        "Carrocerias com 1 cm de folga não devem colidir");
+    Check(CollisionSystem.TryGetContact(box, CarAt(4, 0), out var normal, out float depth)
+        && normal == Vector2.UnitX && depth == 0f, "Tangência entre frente e traseira");
+    Check(CollisionSystem.TryGetContact(box, CarAt(2.8f, 0, MathF.PI / 2), out _, out depth)
+        && MathF.Abs(depth - 0.1f) < 0.0001f, "Penetração perpendicular incorreta");
+    Check(!CollisionSystem.TryGetContact(box, CarAt(3.8f, 2.5f, -MathF.PI / 4f), out _, out _),
+        "O eixo do carro girado deve separar os cantos");
+
+    var a = new TestCar();
+    var b = new TestCar();
+    TestCar[] pair = [a, b];
+    a.ApplyImpact(Vector2.Zero, new(18, 2));
+    b.PlaceAt(new(3.8f, 0), 0);
+    b.ApplyImpact(Vector2.Zero, new(6, -1));
+    CollisionSystem.ResolveCars(pair);
+    Check(a.VelocityMetersPerSecond == new Vector2(12, 2) && b.VelocityMetersPerSecond == new Vector2(12, -1),
+        "A batida traseira deve dividir a velocidade normal e preservar as componentes laterais");
+    Check(MathF.Abs(b.PositionMeters.X - a.PositionMeters.X - 4f) < 0.0001f,
+        "A colisão traseira deixou os carros sobrepostos");
+    b.ApplyImpact(Vector2.Zero, new(2, 0));
+    CollisionSystem.ResolveCars(pair);
+    Check(b.VelocityMetersPerSecond.X == 14f, "O contato freou um carro que já se afastava");
+
+    a.PlaceAt(new(-2.1f, 0), 0);
+    b.PlaceAt(new(2.1f, 0), MathF.PI);
+    a.ApplyImpact(Vector2.Zero, new(24, 0));
+    b.ApplyImpact(Vector2.Zero, new(-24, 0));
+    new GameWorld(a, b).Update(1f / 60f);
+    Check(b.PositionMeters.X - a.PositionMeters.X >= 3.9999f
+        && a.SpeedMetersPerSecond < 0.001f && b.SpeedMetersPerSecond < 0.001f,
+        "A batida frontal a 48 m/s de aproximação deve parar os dois carros");
+
+    a.PlaceAt(Vector2.Zero, 0);
+    b.PlaceAt(Vector2.Zero, 0);
+    CollisionSystem.ResolveCars(pair);
+    Check(Vector2.Distance(a.PositionMeters, b.PositionMeters) >= 1.7999f,
+        "A separação falhou com os centros coincidentes");
+}
+
+CheckCarImpacts();
+Console.WriteLine("Contato entre carrocerias, separação e transferência de velocidade verificados.");
+
+static void CheckSeparation(ReadOnlySpan<TestCar> cars)
+{
+    for (int i = 0; i < cars.Length; i++)
+    {
+        for (int j = i + 1; j < cars.Length; j++)
+        {
+            if (cars[i].IsActive && cars[j].IsActive
+                && CollisionSystem.TryGetContact(cars[i].Hitbox, cars[j].Hitbox, out _, out float depth))
+            {
+                Check(depth < 0.0001f, $"Sobreposição de {depth} m entre os carros {i} e {j}");
+            }
+        }
+    }
+}
+
+// Quatro carros em fila atingem a parede juntos e continuam acelerando.
+var queue = new GameWorld(new TestCar(straight), new TestCar(straight), new TestCar(straight), new TestCar(straight));
+for (int i = 0; i < queue.Cars.Length; i++)
+{
+    TestCar vehicle = queue.Cars[i];
+    vehicle.PlaceAt(new(0, 38.05f + TestCar.SizeMeters.X * i), -MathF.PI / 2f);
+    vehicle.Controls = new VehicleControls(true, false, 0, false);
+}
+for (int step = 0; step < 300; step++)
+{
+    queue.Update(1f / 60f);
+    CheckSeparation(queue.Cars);
+    Check(queue.Cars[0].PositionMeters.Y >= 1.9999f, "Os demais carros empurraram o primeiro através do muro");
+}
+Check(queue.Cars[0].PositionMeters.Y < 2.001f, "A fila não chegou ao muro");
+foreach (TestCar vehicle in queue.Cars)
+{
+    Check(vehicle.SpeedMetersPerSecond == 0f && MathF.Abs(vehicle.PositionMeters.X) < 0.0001f,
+        "A fila parada acumulou velocidade ou deslizou de lado sem esterço");
+}
+queue.Cars[3].Controls = new VehicleControls(true, false, 1, false);
+for (int step = 0; step < 180; step++)
+{
+    queue.Update(1f / 60f);
+    CheckSeparation(queue.Cars);
+}
+Check(queue.Cars[3].PositionMeters.X > 4f, "O último carro não conseguiu esterçar para sair da fila");
+
+static void CheckTraffic(Track circuit)
+{
+    const float dt = 1f / 60f;
+    var cars = Enumerable.Range(0, 4).Select(_ => new TestCar(circuit.Walls)).ToArray();
+    var world = new GameWorld(cars);
+    OpponentDriver[] pilots = [new(circuit), new(circuit, 0.96f, 1.6f), new(circuit, 0.92f, -1.6f)];
+    var races = pilots.Select(_ => new RaceManager(circuit)).ToArray();
+    for (int i = 0; i < cars.Length; i++)
+    {
+        cars[i].PlaceAt(circuit.GridPosition(i), circuit.SpawnAngleRadians);
+        foreach (Wall wall in circuit.Walls.Span)
+        {
+            Check(!CollisionSystem.TryGetContact(wall, cars[i].Hitbox, out _, out _), "Vaga sobre uma parede");
+        }
+    }
+    CheckSeparation(cars);
+    for (int i = 0; i < pilots.Length; i++)
+    {
+        pilots[i].Reset(cars[i + 1].PositionMeters);
+    }
+
+    // O jogador para na reta. Os três rivais precisam desviar e terminar.
+    Vector2 obstacle = circuit.StartLineCenter + circuit.StartDirection * 14f;
+    cars[0].PlaceAt(obstacle, circuit.SpawnAngleRadians);
+    var previous = new Vector2[pilots.Length];
+    int remaining = pilots.Length;
+    for (int step = 0; step < 90 * 60 && remaining > 0; step++)
+    {
+        for (int i = 0; i < pilots.Length; i++)
+        {
+            TestCar rival = cars[i + 1];
+            if (rival.IsActive)
+            {
+                previous[i] = rival.PositionMeters;
+                pilots[i].UpdateControls(rival, dt, world.Cars);
+                Check(previous[i] == rival.PositionMeters, "Foi necessário reposicionar o rival para contornar o jogador");
+            }
+        }
+        world.Update(dt);
+        CheckSeparation(world.Cars);
+        for (int i = 0; i < pilots.Length; i++)
+        {
+            TestCar rival = cars[i + 1];
+            if (!rival.IsActive)
+            {
+                continue;
+            }
+            races[i].Update(previous[i], rival.PositionMeters, rival.Hitbox.Forward, dt);
+            if (races[i].IsFinished)
+            {
+                remaining--;
+                rival.LeaveTrack();
+            }
+        }
+    }
+    Check(remaining == 0, "Os três rivais devem completar três voltas com o jogador parado na reta");
+    Check(cars[0].PositionMeters == obstacle, "O jogador parado foi arrastado pelos rivais");
+
+    cars[0].PlaceAt(cars[1].PositionMeters, cars[1].AngleRadians);
+    world.Update(dt);
+    Check(cars[0].PositionMeters == cars[1].PositionMeters, "Um rival que já chegou bloqueou a passagem");
+    for (int i = 0; i < cars.Length; i++)
+    {
+        cars[i].PlaceAt(circuit.GridPosition(i), circuit.SpawnAngleRadians);
+        Check(cars[i].IsActive && cars[i].Controls == default, "O reset não reativou o carro no grid");
+    }
+}
+
+CheckTraffic(track);
+Console.WriteLine("Impacto em fila, grid, três rivais em pista, chegada e retorno dos carros verificados.");

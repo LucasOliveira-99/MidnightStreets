@@ -1,4 +1,5 @@
 using System.Numerics;
+using MidnightStreets.Vehicles;
 
 namespace MidnightStreets.Physics;
 
@@ -7,8 +8,89 @@ internal static class CollisionSystem
     // Margem para o arredondamento de float ao projetar pontos nas diagonais da pista.
     private const float ToleranceMeters = 0.00002f;
     private const int MaxContactPasses = 4;
+    // O pior caso do grid é uma fila de quatro carros comprimida contra o muro.
+    private const int MaxCarPasses = 64;
     // Inclui as emendas de até 5° dos arcos da pista e exclui quinas fechadas.
     private const float SmoothJoinMinDot = 0.99f;
+
+    public static bool TryGetContact(OrientedBox first, OrientedBox second,
+        out Vector2 normal, out float penetration)
+    {
+        // Os quatro eixos das carrocerias cobrem também contatos de canto.
+        // A normal aponta do primeiro carro para o segundo.
+        ReadOnlySpan<Vector2> axes = [first.Forward, first.Right, second.Forward, second.Right];
+        Vector2 offset = second.Center - first.Center;
+        normal = Vector2.Zero;
+        penetration = float.PositiveInfinity;
+        foreach (Vector2 axis in axes)
+        {
+            float distance = Vector2.Dot(offset, axis);
+            float overlap = first.HalfExtent(axis) + second.HalfExtent(axis) - MathF.Abs(distance);
+            if (overlap < -ToleranceMeters)
+            {
+                normal = Vector2.Zero;
+                penetration = 0f;
+                return false;
+            }
+
+            if (overlap < penetration)
+            {
+                normal = distance < 0f ? -axis : axis;
+                penetration = MathF.Max(0f, overlap);
+            }
+        }
+
+        return true;
+    }
+
+    public static void ResolveCars(ReadOnlySpan<TestCar> cars)
+    {
+        // Uma separação pode esbarrar em outro carro ou ser bloqueada por uma
+        // parede. Repete os pares até estabilizar, com limite por passo de física.
+        for (int pass = 0; pass < MaxCarPasses; pass++)
+        {
+            bool changed = false;
+            for (int i = 0; i < cars.Length; i++)
+            {
+                TestCar first = cars[i];
+                if (!first.IsActive)
+                {
+                    continue;
+                }
+
+                for (int j = i + 1; j < cars.Length; j++)
+                {
+                    TestCar second = cars[j];
+                    if (!second.IsActive || !TryGetContact(first.Hitbox, second.Hitbox, out var normal, out float depth))
+                    {
+                        continue;
+                    }
+
+                    // Massas iguais, sem rebote. Só a aproximação na normal gera
+                    // impulso. O deslizamento tangencial de cada carro é preservado.
+                    float closing = Vector2.Dot(first.VelocityMetersPerSecond - second.VelocityMetersPerSecond, normal);
+                    // Em fila os resíduos de velocidade se somam de um par ao outro.
+                    if (depth <= ToleranceMeters && closing <= VehiclePhysics.StopThresholdMetersPerSecond / cars.Length)
+                    {
+                        continue;
+                    }
+
+                    Vector2 impulse = normal * (MathF.Max(0f, closing) * 0.5f);
+                    // Limita cada correção para não levar o centro além de um
+                    // muro mesmo se dois carros começarem na mesma posição.
+                    Vector2 separation = normal * MathF.Min(depth * 0.5f, TestCar.SizeMeters.Y * 0.25f);
+                    first.ApplyImpact(-separation, -impulse);
+                    second.ApplyImpact(separation, impulse);
+                    changed = true;
+                }
+            }
+
+            if (!changed)
+            {
+                break;
+            }
+        }
+    }
 
     public static bool TryGetContact(Wall wall, OrientedBox box,
         out Vector2 normal, out float penetration)

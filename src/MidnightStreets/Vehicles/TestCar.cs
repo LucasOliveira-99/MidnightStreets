@@ -22,9 +22,47 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
 
     public void PlaceAt(Vector2 positionMeters, float angleRadians)
     {
+        IsActive = true;
         PositionMeters = positionMeters;
         AngleRadians = angleRadians;
         Stop();
+    }
+
+    public void LeaveTrack()
+    {
+        Stop();
+        IsActive = false;
+    }
+
+    public void ApplyImpact(Vector2 separation, Vector2 impulse)
+    {
+        PositionMeters += separation;
+        Vector2 velocity = VelocityMetersPerSecond + impulse;
+        float limit = VehiclePhysics.IsReversing(velocity, AngleRadians)
+            ? VehiclePhysics.MaxReverseSpeedMetersPerSecond
+            : VehiclePhysics.MaxSpeedMetersPerSecond;
+        float speed = velocity.Length();
+        if (speed < VehiclePhysics.StopThresholdMetersPerSecond)
+        {
+            velocity = Vector2.Zero;
+        }
+        else if (speed > limit)
+        {
+            velocity *= limit / speed;
+        }
+
+        // Uma batida lateral pode comprimir este carro contra o muro.
+        (PositionMeters, VelocityMetersPerSecond, Vector2 wallNormal) = CollisionSystem.ResolveWalls(
+            Hitbox, velocity, walls.Span);
+        if (wallNormal != Vector2.Zero)
+        {
+            blockingNormal = wallNormal;
+        }
+        else if (VelocityMetersPerSecond == Vector2.Zero && impulse != Vector2.Zero)
+        {
+            // Permite esterçar para sair de uma fila parada, como no contato com o muro.
+            blockingNormal = Vector2.Normalize(impulse);
+        }
     }
 
     public void Stop()

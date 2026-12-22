@@ -4,13 +4,15 @@ using MidnightStreets.Vehicles;
 
 namespace MidnightStreets.Racing;
 
-internal sealed class OpponentDriver(Track track)
+internal sealed class OpponentDriver(Track track, float pace = 1f, float lineOffsetMeters = 0f)
 {
     private const float BaseLookAheadMeters = 6f;
     private const float LookAheadSeconds = 0.18f;
     private const float FullSteeringRadians = 0.42f;
     private const float TightBendRadians = 0.8f;
     private const float TightBendSpeed = 15f;
+    private const float TrafficLookAheadMeters = 16f;
+    private const float PassingOffsetMeters = 3f;
     private const float StuckSeconds = 2f;
     private const float ReverseSeconds = 0.75f;
     private readonly IReadOnlyList<Vector2> route = track.Waypoints;
@@ -35,10 +37,12 @@ internal sealed class OpponentDriver(Track track)
         }
 
         secondsWithoutProgress = 0f;
-        Target = PointAhead(Project(position, segment), BaseLookAheadMeters);
+        Vector2 forward = Vector2.Normalize(route[(segment + 1) % route.Count] - route[segment]);
+        Target = PointAhead(Project(position, segment), BaseLookAheadMeters)
+            + new Vector2(-forward.Y, forward.X) * lineOffsetMeters;
     }
 
-    public void UpdateControls(TestCar car, float deltaSeconds)
+    public void UpdateControls(TestCar car, float deltaSeconds, ReadOnlySpan<TestCar> traffic = default)
     {
         secondsWithoutProgress += deltaSeconds;
         int next = (segment + 1) % route.Count;
@@ -53,15 +57,19 @@ internal sealed class OpponentDriver(Track track)
         // último ponto alcançado antes de medir o deslocamento da corrida.
         if (secondsWithoutProgress >= StuckSeconds * 2f + ReverseSeconds)
         {
-            Vector2 direction = route[next] - route[segment];
-            car.PlaceAt(route[segment], MathF.Atan2(direction.Y, direction.X));
-            secondsWithoutProgress = 0f;
+            TryRecover(car, traffic, next);
         }
 
         Vector2 onRoute = Project(car.PositionMeters, segment);
         float speed = car.SpeedMetersPerSecond;
         float lookAhead = BaseLookAheadMeters + speed * LookAheadSeconds;
-        Target = PointAhead(onRoute, lookAhead);
+        Vector2 middle = PointAhead(onRoute, lookAhead);
+        Vector2 beyond = PointAhead(onRoute, lookAhead + 10f);
+        Vector2 approach = Vector2.Normalize(middle - onRoute);
+        Vector2 exit = Vector2.Normalize(beyond - middle);
+        Vector2 tangent = Vector2.Normalize(beyond - onRoute);
+        float offset = ChooseLine(car, traffic, onRoute, approach);
+        Target = middle + new Vector2(-tangent.Y, tangent.X) * offset;
         Vector2 aim = Target - car.PositionMeters;
         float error = MathF.IEEERemainder(MathF.Atan2(aim.Y, aim.X) - car.AngleRadians, MathF.Tau);
         float steering = Math.Clamp(error / FullSteeringRadians, -1f, 1f);
@@ -74,13 +82,91 @@ internal sealed class OpponentDriver(Track track)
 
         // A mudança de direção entre dois trechos adiante antecipa a frenagem
         // antes da curva. Uma margem entre os pedais evita alterná-los a cada passo.
-        Vector2 beyond = PointAhead(onRoute, lookAhead + 10f);
-        Vector2 approach = Vector2.Normalize(Target - onRoute);
-        Vector2 exit = Vector2.Normalize(beyond - Target);
         float bend = MathF.Acos(Math.Clamp(Vector2.Dot(approach, exit), -1f, 1f));
         float severity = Math.Clamp(MathF.Max(bend, MathF.Abs(error)) / TightBendRadians, 0f, 1f);
-        float targetSpeed = float.Lerp(VehiclePhysics.MaxSpeedMetersPerSecond, TightBendSpeed, severity);
+        float targetSpeed = float.Lerp(VehiclePhysics.MaxSpeedMetersPerSecond, TightBendSpeed, severity) * pace;
         car.Controls = new VehicleControls(speed < targetSpeed - 0.2f, speed > targetSpeed + 0.5f, steering, false);
+    }
+
+    private float ChooseLine(TestCar car, ReadOnlySpan<TestCar> traffic, Vector2 onRoute, Vector2 forward)
+    {
+        // Considera o carro mais próximo que ocupa a trajetória preferida,
+        // inclusive enquanto a traseira ainda está passando por ele.
+        Vector2 right = new(-forward.Y, forward.X);
+        float nearest = TrafficLookAheadMeters;
+        float offset = lineOffsetMeters;
+        foreach (TestCar other in traffic)
+        {
+            if (!other.IsActive || other == car)
+            {
+                continue;
+            }
+
+            float gap = Vector2.Dot(other.PositionMeters - car.PositionMeters, forward);
+            float forwardSpeed = Vector2.Dot(other.VelocityMetersPerSecond, forward);
+            if (gap < -TestCar.SizeMeters.X || gap >= nearest
+                || forwardSpeed >= MathF.Max(1f, car.SpeedMetersPerSecond - 1f))
+            {
+                continue;
+            }
+
+            float side = Vector2.Dot(other.PositionMeters - onRoute, right);
+            float clearance = other.Hitbox.HalfExtent(right) + TestCar.SizeMeters.Y * 0.5f + 0.5f;
+            if (MathF.Abs(side - lineOffsetMeters) > clearance)
+            {
+                continue;
+            }
+
+            nearest = gap;
+            float ownSide = Vector2.Dot(car.PositionMeters - onRoute, right);
+            bool passLeft = side > 1f || (side >= -1f && ownSide < side);
+            offset = passLeft ? -PassingOffsetMeters : PassingOffsetMeters;
+        }
+
+        return offset;
+    }
+
+    private void TryRecover(TestCar car, ReadOnlySpan<TestCar> traffic, int next)
+    {
+        Vector2 direction = route[next] - route[segment];
+        float angle = MathF.Atan2(direction.Y, direction.X);
+        var center = new OrientedBox(route[segment], TestCar.SizeMeters, angle);
+        // Tenta o centro e as laterais da mesma seção, sem avançar na rota.
+        ReadOnlySpan<float> offsets = [0f, -PassingOffsetMeters, PassingOffsetMeters];
+        foreach (float offset in offsets)
+        {
+            var box = center with { Center = center.Center + center.Right * offset };
+            if (IsFree(box, car, traffic))
+            {
+                car.PlaceAt(box.Center, angle);
+                secondsWithoutProgress = 0f;
+                return;
+            }
+        }
+
+        // Com toda a seção ocupada, tenta novamente a manobra de ré.
+        secondsWithoutProgress = StuckSeconds;
+    }
+
+    private bool IsFree(OrientedBox box, TestCar car, ReadOnlySpan<TestCar> traffic)
+    {
+        foreach (TestCar other in traffic)
+        {
+            if (other != car && other.IsActive && CollisionSystem.TryGetContact(box, other.Hitbox, out _, out _))
+            {
+                return false;
+            }
+        }
+
+        foreach (Wall wall in track.Walls.Span)
+        {
+            if (CollisionSystem.TryGetContact(wall, box, out _, out _))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private Vector2 Project(Vector2 position, int index)

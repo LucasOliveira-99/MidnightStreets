@@ -18,15 +18,15 @@ internal sealed class TestScene : GameScene
     private static readonly Color Violet = new(188, 137, 255, 255);
     private static readonly Color White = new(240, 243, 255, 255);
 
+    private sealed record Rival(TestCar Car, OpponentDriver Driver, RaceManager Race);
+
     private readonly TestCar car;
     private readonly Track track = new();
     private readonly RaceManager race;
-    private readonly TestCar opponent;
-    private readonly OpponentDriver opponentDriver;
-    private readonly RaceManager opponentRace;
+    private readonly Rival[] rivals;
     private readonly CameraController camera = new();
     private readonly GameWorld world;
-    private bool opponentReleased;
+    private bool rivalsReleased;
     private bool showDebug;
     private double accumulatorSeconds;
     private float lastDeltaSeconds;
@@ -35,10 +35,18 @@ internal sealed class TestScene : GameScene
     {
         race = new RaceManager(track);
         car = new TestCar(track.Walls);
-        opponent = new TestCar(track.Walls) { Paint = Violet };
-        opponentDriver = new OpponentDriver(track);
-        opponentRace = new RaceManager(track);
-        world = new GameWorld(opponent, car);
+        Rival CreateRival(Color paint, float pace, float offset) => new(
+            new TestCar(track.Walls) { Paint = paint },
+            new OpponentDriver(track, pace, offset),
+            new RaceManager(track));
+
+        rivals =
+        [
+            CreateRival(Violet, 1f, 0f),
+            CreateRival(Cyan, 0.96f, 1.6f),
+            CreateRival(Pink, 0.92f, -1.6f)
+        ];
+        world = new GameWorld([car, .. rivals.Select(r => r.Car)]);
         ReturnToStart();
     }
 
@@ -48,10 +56,14 @@ internal sealed class TestScene : GameScene
         lastDeltaSeconds = 0f;
         race.Reset();
         car.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
-        opponentReleased = false;
-        opponentRace.Reset();
-        opponent.PlaceAt(track.GridPosition(1), track.SpawnAngleRadians);
-        opponentDriver.Reset(opponent.PositionMeters);
+        rivalsReleased = false;
+        for (int i = 0; i < rivals.Length; i++)
+        {
+            Rival rival = rivals[i];
+            rival.Race.Reset();
+            rival.Car.PlaceAt(track.GridPosition(i + 1), track.SpawnAngleRadians);
+            rival.Driver.Reset(rival.Car.PositionMeters);
+        }
         camera.SnapTo(car.PositionMeters);
     }
 
@@ -89,8 +101,10 @@ internal sealed class TestScene : GameScene
             accumulatorSeconds -= SimulationStepSeconds;
             if (race.IsFinished)
             {
-                car.Stop();
-                opponent.Stop();
+                foreach (TestCar vehicle in world.Cars)
+                {
+                    vehicle.Stop();
+                }
                 break;
             }
         }
@@ -100,26 +114,37 @@ internal sealed class TestScene : GameScene
     {
         if (car.Controls.Accelerate && !car.Controls.BrakeOrReverse && !car.Controls.Handbrake)
         {
-            opponentReleased = true;
+            rivalsReleased = true;
         }
 
-        bool driving = opponentReleased && !opponentRace.IsFinished;
-        if (driving)
+        Span<Vector2> previous = stackalloc Vector2[rivals.Length];
+        for (int i = 0; i < rivals.Length; i++)
         {
-            opponentDriver.UpdateControls(opponent, (float)SimulationStepSeconds);
-        }
-
-        // Uma eventual recuperação do rival não conta como passagem de checkpoint.
-        Vector2 previous = car.PositionMeters;
-        Vector2 opponentPrevious = opponent.PositionMeters;
-        world.Update((float)SimulationStepSeconds);
-        race.Update(previous, car.PositionMeters, car.Hitbox.Forward, SimulationStepSeconds);
-        if (driving)
-        {
-            opponentRace.Update(opponentPrevious, opponent.PositionMeters, opponent.Hitbox.Forward, SimulationStepSeconds);
-            if (opponentRace.IsFinished)
+            Rival rival = rivals[i];
+            if (rivalsReleased && rival.Car.IsActive)
             {
-                opponent.Stop();
+                rival.Driver.UpdateControls(rival.Car, (float)SimulationStepSeconds, world.Cars);
+            }
+            // O salto de uma recuperação não pode validar checkpoints.
+            previous[i] = rival.Car.PositionMeters;
+        }
+
+        Vector2 playerPrevious = car.PositionMeters;
+        world.Update((float)SimulationStepSeconds);
+        race.Update(playerPrevious, car.PositionMeters, car.Hitbox.Forward, SimulationStepSeconds);
+        for (int i = 0; i < rivals.Length; i++)
+        {
+            Rival rival = rivals[i];
+            if (!rivalsReleased || !rival.Car.IsActive)
+            {
+                continue;
+            }
+
+            rival.Race.Update(previous[i], rival.Car.PositionMeters, rival.Car.Hitbox.Forward, SimulationStepSeconds);
+            if (rival.Race.IsFinished)
+            {
+                // A faixa de chegada precisa ficar livre para quem ainda corre.
+                rival.Car.LeaveTrack();
             }
         }
 
@@ -186,11 +211,16 @@ internal sealed class TestScene : GameScene
             Raylib.DrawCircleV(origin + waypoint * PixelsPerMeter, 2.5f, Violet);
         }
 
-        if (!opponentRace.IsFinished && !race.IsFinished)
+        foreach (Rival rival in rivals)
         {
-            Vector2 target = origin + opponentDriver.Target * PixelsPerMeter;
-            Raylib.DrawLineEx(origin + opponent.PositionMeters * PixelsPerMeter, target, 2f, Violet);
-            Raylib.DrawCircleLinesV(target, 7f, Violet);
+            if (race.IsFinished || !rival.Car.IsActive)
+            {
+                continue;
+            }
+
+            Vector2 target = origin + rival.Driver.Target * PixelsPerMeter;
+            Raylib.DrawLineEx(origin + rival.Car.PositionMeters * PixelsPerMeter, target, 2f, rival.Car.Paint);
+            Raylib.DrawCircleLinesV(target, 7f, rival.Car.Paint);
         }
     }
 
@@ -232,13 +262,18 @@ internal sealed class TestScene : GameScene
             Raylib.DrawRectangle(left, y + 72, right - left, 6, color);
         }
 
-        Raylib.DrawRectangle(x, y + 98, 244, 42, Midnight);
-        VehicleRenderer.Draw(new(x + 32, y + 119), TestCar.SizeMeters, 0f, 8f, opponent.Paint);
-        Raylib.DrawText("RIVAL", x + 60, y + 109, 20, Violet);
-        string rivalStatus = !opponentReleased ? "GRID"
-            : opponentRace.IsFinished ? "CHEGOU"
-            : $"{opponentRace.CurrentLap} / {RaceManager.TotalLaps}";
-        Raylib.DrawText(rivalStatus, x + 228 - Raylib.MeasureText(rivalStatus, 20), y + 109, 20, White);
+        Raylib.DrawRectangle(x, y + 98, 244, 12 + 32 * rivals.Length, Midnight);
+        for (int i = 0; i < rivals.Length; i++)
+        {
+            Rival rival = rivals[i];
+            int row = y + 110 + i * 32;
+            VehicleRenderer.Draw(new(x + 32, row + 10), TestCar.SizeMeters, 0f, 8f, rival.Car.Paint);
+            Raylib.DrawText($"RIVAL {i + 1}", x + 60, row, 20, rival.Car.Paint);
+            string statusText = !rivalsReleased ? "GRID"
+                : rival.Race.IsFinished ? "CHEGOU"
+                : $"{rival.Race.CurrentLap} / {RaceManager.TotalLaps}";
+            Raylib.DrawText(statusText, x + 228 - Raylib.MeasureText(statusText, 20), row, 20, White);
+        }
     }
 
     private void DrawFinish(int x, int y)
@@ -262,7 +297,13 @@ internal sealed class TestScene : GameScene
             Raylib.DrawCircleV(start, 3f, color);
         }
 
-        DrawHitbox(origin, opponent.Hitbox, Violet);
+        foreach (Rival rival in rivals)
+        {
+            if (rival.Car.IsActive)
+            {
+                DrawHitbox(origin, rival.Car.Hitbox, rival.Car.Paint);
+            }
+        }
         DrawHitbox(origin, car.Hitbox, color);
     }
 
