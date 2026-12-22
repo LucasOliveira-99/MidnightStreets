@@ -17,8 +17,10 @@ internal sealed class Track
     public IReadOnlyList<Vector2> InnerBoundary => innerBoundary;
     public IReadOnlyList<Vector2> OuterBoundary => outerBoundary;
     public ReadOnlyMemory<Wall> Walls => walls;
-    public Vector2 StartLineCenter { get; }
-    public Vector2 StartDirection { get; }
+    public IReadOnlyList<Checkpoint> Checkpoints { get; }
+    public Checkpoint StartLine { get; }
+    public Vector2 StartLineCenter => StartLine.Center;
+    public Vector2 StartDirection => StartLine.Direction;
     public Vector2 StartRight => new(-StartDirection.Y, StartDirection.X);
     public Vector2 SpawnPosition => StartLineCenter - StartDirection * 6f + StartRight * (WidthMeters / 4f);
     public float SpawnAngleRadians => MathF.Atan2(StartDirection.Y, StartDirection.X);
@@ -39,15 +41,26 @@ internal sealed class Track
             (new(-96, 20), 14f)
         ];
 
-        StartLineCenter = (corners[0].Point + corners[1].Point) * 0.5f;
-        StartDirection = Vector2.Normalize(corners[1].Point - corners[0].Point);
+        Vector2 center = (corners[0].Point + corners[1].Point) * 0.5f;
+        Vector2 direction = Vector2.Normalize(corners[1].Point - corners[0].Point);
+        Vector2 halfWidth = new Vector2(-direction.Y, direction.X) * (WidthMeters * 0.5f);
+        StartLine = new Checkpoint(center - halfWidth, center + halfWidth);
 
+        var checkpoints = new Checkpoint[corners.Length];
         for (int i = 0; i < corners.Length; i++)
         {
             Vector2 previous = corners[(i + corners.Length - 1) % corners.Length].Point;
             Vector2 next = corners[(i + 1) % corners.Length].Point;
+            int first = innerBoundary.Count;
             AddCorner(previous, corners[i].Point, next, corners[i].Radius);
+
+            // Usa a seção central de cada arco. A curva 0 fica antes da largada,
+            // portanto é o último checkpoint da volta.
+            int middle = (first + innerBoundary.Count - 1) / 2;
+            int order = (i + corners.Length - 1) % corners.Length;
+            checkpoints[order] = new Checkpoint(innerBoundary[middle], outerBoundary[middle]);
         }
+        Checkpoints = checkpoints;
 
         // A borda externa é percorrida ao contrário para que ambas tenham a via à direita.
         walls = new Wall[innerBoundary.Count * 2];

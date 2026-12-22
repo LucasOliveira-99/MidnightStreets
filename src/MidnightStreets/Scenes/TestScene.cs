@@ -19,15 +19,16 @@ internal sealed class TestScene : GameScene
 
     private readonly TestCar car;
     private readonly Track track = new();
+    private readonly RaceManager race;
     private readonly CameraController camera = new();
     private readonly GameWorld world;
-    private bool showCollisions;
+    private bool showDebug;
     private double accumulatorSeconds;
-    private double elapsedSeconds;
     private float lastDeltaSeconds;
 
     public TestScene()
     {
+        race = new RaceManager(track);
         car = new TestCar(track.Walls);
         world = new GameWorld(car);
         ReturnToStart();
@@ -36,6 +37,8 @@ internal sealed class TestScene : GameScene
     private void ReturnToStart()
     {
         accumulatorSeconds = 0;
+        lastDeltaSeconds = 0f;
+        race.Reset();
         car.PlaceAt(track.SpawnPosition, track.SpawnAngleRadians);
         camera.SnapTo(car.PositionMeters);
     }
@@ -44,12 +47,18 @@ internal sealed class TestScene : GameScene
     {
         if (Raylib.IsKeyPressed(KeyboardKey.F3))
         {
-            showCollisions = !showCollisions;
+            showDebug = !showDebug;
         }
 
         if (Raylib.IsKeyPressed(KeyboardKey.R))
         {
             ReturnToStart();
+            return;
+        }
+
+        lastDeltaSeconds = deltaSeconds;
+        if (race.IsFinished)
+        {
             return;
         }
 
@@ -64,13 +73,17 @@ internal sealed class TestScene : GameScene
         accumulatorSeconds += deltaSeconds;
         while (accumulatorSeconds >= SimulationStepSeconds)
         {
+            Vector2 previous = car.PositionMeters;
             world.Update((float)SimulationStepSeconds);
+            race.Update(previous, car.PositionMeters, car.Hitbox.Forward, SimulationStepSeconds);
             camera.Update(car.PositionMeters, car.VelocityMetersPerSecond, (float)SimulationStepSeconds);
             accumulatorSeconds -= SimulationStepSeconds;
+            if (race.IsFinished)
+            {
+                car.Stop();
+                break;
+            }
         }
-
-        lastDeltaSeconds = deltaSeconds;
-        elapsedSeconds += deltaSeconds;
     }
 
     public override void Draw()
@@ -92,8 +105,12 @@ internal sealed class TestScene : GameScene
         Raylib.BeginScissorMode(0, top, width, bottom - top);
         DrawPavement(width, top, bottom, origin);
         TrackRenderer.Draw(track, origin, PixelsPerMeter);
+        if (showDebug)
+        {
+            DrawCheckpoints(origin);
+        }
         world.Draw(origin, PixelsPerMeter);
-        if (showCollisions)
+        if (showDebug)
         {
             DrawCollisions(origin);
         }
@@ -102,18 +119,72 @@ internal sealed class TestScene : GameScene
         Raylib.DrawRectangle(0, top, width, 3, Pink);
         Raylib.DrawRectangle(0, bottom - 3, width, 3, Cyan);
         DrawGripIndicator(top + 16);
+        DrawRaceProgress(width - 264, top + 16);
+        if (race.IsFinished)
+        {
+            DrawFinish(centerX, top + 100);
+        }
 
         int metricsY = bottom + 12;
         DrawMetric(centerX - 525, metricsY, "POS X", $"{car.PositionMeters.X:F2} m");
         DrawMetric(centerX - 350, metricsY, "POS Y", $"{car.PositionMeters.Y:F2} m");
         DrawMetric(centerX - 175, metricsY, "ÂNGULO", $"{float.RadiansToDegrees(car.AngleRadians):F1}°");
         DrawSpeedometer(centerX, metricsY, car.SpeedMetersPerSecond, car.IsReversing);
-        DrawMetric(centerX + 175, metricsY, "TEMPO", $"{elapsedSeconds:F2} s");
+        DrawMetric(centerX + 175, metricsY, "TEMPO", $"{race.ElapsedSeconds:F2} s");
         DrawMetric(centerX + 350, metricsY, "DELTA", $"{lastDeltaSeconds:F4} s");
         DrawMetric(centerX + 525, metricsY, "FPS", Raylib.GetFPS().ToString());
 
-        DrawCentered("W  Acelerar    S  Frear e dar ré    A/D  Virar    ESPAÇO  Freio de mão    F3  Colisões    R  Largada    ESC  Sair",
+        DrawCentered("W  Acelerar    S  Frear e dar ré    A/D  Virar    ESPAÇO  Freio de mão    F3  Guias    R  Reiniciar    ESC  Sair",
             centerX, bottom + 106, 20, new Color(155, 162, 194, 255));
+    }
+
+    private void DrawCheckpoints(Vector2 origin)
+    {
+        for (int i = 0; i < track.Checkpoints.Count; i++)
+        {
+            Checkpoint checkpoint = track.Checkpoints[i];
+            Vector2 inner = origin + checkpoint.Inner * PixelsPerMeter;
+            Vector2 outer = origin + checkpoint.Outer * PixelsPerMeter;
+            bool next = race.HasStarted && i == race.PassedCheckpoints;
+            Color color = next ? Pink : Cyan;
+            Raylib.DrawLineEx(inner, outer, next ? 4f : 2f, color);
+            Vector2 label = outer + Vector2.Normalize(outer - inner) * 28f;
+            Raylib.DrawRectangle((int)label.X - 14, (int)label.Y - 14, 28, 28, Midnight);
+            DrawCentered((i + 1).ToString(), (int)label.X, (int)label.Y - 10, 20, color);
+        }
+    }
+
+    private void DrawRaceProgress(int x, int y)
+    {
+        Raylib.DrawRectangle(x, y, 244, 90, Midnight);
+        Raylib.DrawText("VOLTA", x + 16, y + 12, 20, Cyan);
+        string lap = $"{race.CurrentLap} / {RaceManager.TotalLaps}";
+        Raylib.DrawText(lap, x + 228 - Raylib.MeasureText(lap, 20), y + 12, 20, White);
+
+        int count = track.Checkpoints.Count;
+        string status = !race.HasStarted ? "CRUZE A LARGADA"
+            : race.IsFinished ? "FINALIZADA"
+            : race.PassedCheckpoints == count ? "CRUZE A FAIXA"
+            : $"CHECKPOINTS  {race.PassedCheckpoints}/{count}";
+        DrawCentered(status, x + 122, y + 42, 20, White);
+        for (int i = 0; i < count; i++)
+        {
+            int left = x + 16 + 216 * i / count;
+            int right = x + 16 + 216 * (i + 1) / count - 4;
+            Color color = i < race.PassedCheckpoints ? Cyan
+                : race.HasStarted && i == race.PassedCheckpoints ? Pink : new Color(47, 50, 75, 255);
+            Raylib.DrawRectangle(left, y + 72, right - left, 6, color);
+        }
+    }
+
+    private void DrawFinish(int x, int y)
+    {
+        Raylib.DrawRectangle(x - 262, y - 84, 524, 168, Midnight);
+        Raylib.DrawRectangle(x - 262, y - 84, 524, 4, Pink);
+        Raylib.DrawRectangle(x - 262, y + 80, 524, 4, Cyan);
+        DrawCentered("CORRIDA CONCLUÍDA", x, y - 61, 40, White);
+        DrawCentered($"{RaceManager.TotalLaps} VOLTAS EM {race.ElapsedSeconds:F2} s", x, y - 6, 30, Cyan);
+        DrawCentered("R  Reiniciar       ESC  Sair", x, y + 42, 20, White);
     }
 
     private void DrawCollisions(Vector2 origin)

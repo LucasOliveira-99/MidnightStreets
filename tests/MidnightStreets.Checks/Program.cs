@@ -188,3 +188,79 @@ Check(MathF.Abs(reset.AngleRadians + MathF.PI / 2f) < 0.001f,
     "O contato com a parede persistiu depois do reset");
 
 Console.WriteLine($"Colisões e resposta a impactos verificadas nas {track.Walls.Length} paredes do circuito.");
+
+static void Cross(RaceManager race, Checkpoint gate, bool reversing = false)
+{
+    Vector2 heading = reversing ? -gate.Direction : gate.Direction;
+    race.Update(gate.Center - gate.Direction, gate.Center + gate.Direction, heading, 0.1);
+}
+
+var line = new Checkpoint(new(0, -2), new(0, 2));
+Check(line.TryCross(new(-1, -2), new(3, 2), out float fraction) && fraction == 0.25f,
+    "A passagem entre dois passos não foi interpolada");
+Check(line.TryCross(new(-1, 2), new(0, 2), out _), "A extremidade da faixa foi ignorada");
+Check(!line.TryCross(new(-1, 2.1f), new(1, 2.1f), out _), "Passagem por fora da pista");
+Check(!line.TryCross(new(1, 0), new(-1, 0), out _), "Passagem na contramão");
+Check(!line.TryCross(Vector2.Zero, Vector2.Zero, out _)
+    && !line.TryCross(Vector2.Zero, Vector2.UnitX, out _), "Passagem repetida sobre a linha");
+
+var race = new RaceManager(track);
+var startLine = track.StartLine;
+var gates = track.Checkpoints;
+Check(gates.Count == 8, "O Drift Yard deve ter um checkpoint por curva");
+Cross(race, gates[0]);
+Cross(race, startLine, reversing: true);
+race.Update(startLine.Center + startLine.Direction, startLine.Center - startLine.Direction, -startLine.Direction, 0.1);
+Check(!race.HasStarted && race.ElapsedSeconds == 0 && race.PassedCheckpoints == 0,
+    "A prova começou antes de uma largada válida");
+
+Cross(race, startLine);
+Check(race.HasStarted && race.CompletedLaps == 0 && Math.Abs(race.ElapsedSeconds - 0.05) < 0.00001,
+    "A largada contou uma volta ou incluiu o tempo de aproximação");
+Cross(race, gates[1]);
+Cross(race, gates[0], reversing: true);
+Check(race.PassedCheckpoints == 0, "Um checkpoint fora de ordem ou em ré foi aceito");
+Cross(race, gates[0]);
+Cross(race, gates[0]);
+Check(race.PassedCheckpoints == 1, "O mesmo checkpoint foi contado duas vezes");
+foreach (Checkpoint gate in gates.Skip(2))
+{
+    Cross(race, gate);
+}
+Cross(race, startLine);
+Check(race.CompletedLaps == 0 && race.PassedCheckpoints == 0, "Um atalho validou a volta ou parte dela");
+
+foreach (Checkpoint gate in gates)
+{
+    Cross(race, gate);
+}
+Cross(race, startLine, reversing: true);
+race.Update(startLine.Center + startLine.Direction, startLine.Center - startLine.Direction, -startLine.Direction, 0.1);
+Check(race.CompletedLaps == 0, "A chegada em ré ou na contramão completou a volta");
+race.Reset();
+Check(!race.HasStarted && race.PassedCheckpoints == 0 && race.ElapsedSeconds == 0,
+    "O reinício durante a corrida preservou progresso");
+
+// Segue o centro da pista na ordem da geometria, independente da lista de checkpoints.
+int sections = track.InnerBoundary.Count;
+Vector2 Middle(int index) => (track.InnerBoundary[index % sections] + track.OuterBoundary[index % sections]) / 2f;
+int startSection = Enumerable.Range(0, sections).Single(i => startLine.TryCross(Middle(i), Middle(i + 1), out _));
+for (int i = 0; i <= 3 * sections; i++)
+{
+    Vector2 previous = Middle(startSection + i);
+    Vector2 current = Middle(startSection + i + 1);
+    race.Update(previous, current, Vector2.Normalize(current - previous), 0.1);
+    Check(race.CompletedLaps == i / sections, "Contagem de voltas incorreta no trajeto do Drift Yard");
+    Check(race.IsFinished == (i == 3 * sections), "Fim da corrida fora da terceira chegada");
+}
+
+double finalTime = race.ElapsedSeconds;
+Check(race.CurrentLap == 3 && Math.Abs(finalTime - 3 * sections * 0.1) < 0.00001,
+    "O tempo final incluiu a fração do passo após a chegada");
+Cross(race, startLine);
+Cross(race, gates[0]);
+Check(race.CompletedLaps == 3 && race.ElapsedSeconds == finalTime, "A chegada foi registrada mais de uma vez");
+race.Reset();
+Check(!race.IsFinished && !race.HasStarted && race.CompletedLaps == 0 && race.CurrentLap == 1
+    && race.PassedCheckpoints == 0 && race.ElapsedSeconds == 0, "O reinício após a chegada deixou estado residual");
+Console.WriteLine("Largada, checkpoints, três voltas, chegada e reinício verificados.");

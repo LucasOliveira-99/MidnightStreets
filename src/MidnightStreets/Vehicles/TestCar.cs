@@ -22,6 +22,11 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
     {
         PositionMeters = positionMeters;
         AngleRadians = angleRadians;
+        Stop();
+    }
+
+    public void Stop()
+    {
         VelocityMetersPerSecond = Vector2.Zero;
         blockingNormal = Vector2.Zero;
         Controls = default;
