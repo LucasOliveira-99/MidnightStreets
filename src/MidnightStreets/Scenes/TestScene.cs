@@ -490,7 +490,7 @@ internal sealed class TestScene : GameScene
 
     private static void DrawSpeedometer(int x, int y, float speedMetersPerSecond, bool reversing)
     {
-        DrawMetric(x, y, reversing ? "RÉ" : "VELOCIDADE", $"{speedMetersPerSecond * 3.6f:F1} km/h");
+        DrawMetric(x, y, reversing ? "RÉ" : "VELOCIDADE", SpeedDisplay.Speedometer(speedMetersPerSecond, UnitSystem.Metric));
 
         const int barWidth = 160;
         int left = x - barWidth / 2;

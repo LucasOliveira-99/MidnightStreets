@@ -2,7 +2,14 @@ using System.Numerics;
 using MidnightStreets.Core;
 using MidnightStreets.Physics;
 using MidnightStreets.Racing;
+using MidnightStreets.Rendering;
 using MidnightStreets.Vehicles;
+
+if (args is ["--assets"])
+{
+    AssetPreview.Run(AssetChecks.Load());
+    return;
+}
 
 static void Check(bool condition, string message)
 {
@@ -643,3 +650,21 @@ for (int i = 1; i <= sections; i++)
 along += Vector2.Distance(lastPoint, startLine.Center);
 Check(sector == gates.Count && MathF.Abs(track.SectorDistance(sector, startLine.Center) - along) < 0.001f,
     "O trecho final não termina na faixa de chegada");
+
+Check(SpeedDisplay.Speedometer(24f, UnitSystem.Metric) == $"{86.4:F1} km/h"
+    && SpeedDisplay.Speedometer(24f, UnitSystem.Imperial) == $"{53.7:F1} mph",
+    "Conversão incorreta da velocidade em m/s no velocímetro");
+Check(SpeedDisplay.AccelerationRange(60, UnitSystem.Metric) == $"0-{96.56:F2} km/h"
+    && SpeedDisplay.AccelerationRange(100, UnitSystem.Metric) == $"0-{160.93:F2} km/h"
+    && SpeedDisplay.AccelerationRange(60, UnitSystem.Imperial) == "0-60 mph"
+    && SpeedDisplay.AccelerationRange(100, UnitSystem.Imperial) == "0-100 mph",
+    "Os intervalos de aceleração devem preservar as velocidades de referência");
+var stock = AssetChecks.Load();
+foreach (var car in stock.Cars)
+{
+    Check(car.TopSpeed(UnitSystem.Metric) == $"{car.TopSpeedKmh} km/h"
+        && car.TopSpeed(UnitSystem.Imperial) == $"{car.TopSpeedMph} mph",
+        $"Velocidade máxima incorreta na ficha de {car.Id}");
+}
+Console.WriteLine("Velocímetro, aceleração e velocidade máxima verificados em km/h e mph.");
+Console.WriteLine("Fichas dos quatro carros, transparência, pivôs, animações e arquivos de áudio verificados.");

@@ -8,5 +8,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/MidnightStreets/MidnightStreets.csproj" />
+    <None Include="../../assets/**/*" Link="assets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

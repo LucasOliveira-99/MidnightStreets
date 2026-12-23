@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "canvasWidth": 64,
+  "canvasHeight": 128,
+  "pivotX": 32,
+  "pivotY": 64,
+  "rotationOffsetDegrees": 90,
+  "cars": [
+    {
+      "id": "hatch_01",
+      "reference": "106 GTi (Phase II)",
+      "sprite": "cars/hatch_01/top/stock.png",
+      "zeroTo60MphSeconds": 8.23,
+      "zeroTo100MphSeconds": 23.66,
+      "topSpeedMph": 141,
+      "topSpeedKmh": 227
+    },
+    {
+      "id": "hatch_02",
+      "reference": "206 GTi (T1)",
+      "sprite": "cars/hatch_02/top/stock.png",
+      "zeroTo60MphSeconds": 8.32,
+      "zeroTo100MphSeconds": 21,
+      "topSpeedMph": 125,
+      "topSpeedKmh": 201
+    },
+    {
+      "id": "hatch_03",
+      "reference": "Focus ZX3 (Gen. 1)",
+      "sprite": "cars/hatch_03/top/stock.png",
+      "zeroTo60MphSeconds": 8.71,
+      "zeroTo100MphSeconds": 25.23,
+      "topSpeedMph": 125,
+      "topSpeedKmh": 201
+    },
+    {
+      "id": "coupe_01",
+      "reference": "Civic Si (EM1)",
+      "sprite": "cars/coupe_01/top/stock.png",
+      "zeroTo60MphSeconds": 7.24,
+      "zeroTo100MphSeconds": 20.7,
+      "topSpeedMph": 127,
+      "topSpeedKmh": 204
+    }
+  ]
+}
