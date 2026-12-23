@@ -12,6 +12,7 @@ internal sealed class Track
     private readonly List<Vector2> innerBoundary = [];
     private readonly List<Vector2> outerBoundary = [];
     private readonly List<Vector2> waypoints = [];
+    private readonly List<Vector2>[] sectors;
     private readonly Wall[] walls;
 
     // Os pontos de mesmo índice formam uma seção transversal da pista em metros.
@@ -56,6 +57,8 @@ internal sealed class Track
         StartLine = new Checkpoint(center - halfWidth, center + halfWidth);
 
         var checkpoints = new Checkpoint[corners.Length];
+        int[] checkpointIndices = new int[corners.Length];
+        int beforeStart = 0;
         for (int i = 0; i < corners.Length; i++)
         {
             Vector2 previous = corners[(i + corners.Length - 1) % corners.Length].Point;
@@ -68,8 +71,31 @@ internal sealed class Track
             int middle = (first + innerBoundary.Count - 1) / 2;
             int order = (i + corners.Length - 1) % corners.Length;
             checkpoints[order] = new Checkpoint(innerBoundary[middle], outerBoundary[middle]);
+            checkpointIndices[order] = middle;
+            if (i == 0)
+            {
+                beforeStart = innerBoundary.Count - 1;
+            }
         }
         Checkpoints = checkpoints;
+
+        // Cada trecho começa e termina na seção de um checkpoint ou da faixa.
+        // A reta de largada fica dividida entre o último trecho e o primeiro.
+        sectors = new List<Vector2>[checkpoints.Length + 1];
+        int sector = 0;
+        sectors[sector] = [center];
+        for (int step = 1; step <= innerBoundary.Count; step++)
+        {
+            int index = (beforeStart + step) % innerBoundary.Count;
+            Vector2 point = (innerBoundary[index] + outerBoundary[index]) * 0.5f;
+            sectors[sector].Add(point);
+            if (sector < checkpointIndices.Length && index == checkpointIndices[sector])
+            {
+                sector++;
+                sectors[sector] = [point];
+            }
+        }
+        sectors[^1].Add(center);
 
         // A borda externa é percorrida ao contrário para que ambas tenham a via à direita.
         walls = new Wall[innerBoundary.Count * 2];
@@ -89,6 +115,32 @@ internal sealed class Track
                 waypoints.Add(Vector2.Lerp(from, to, (float)part / parts));
             }
         }
+    }
+
+    public float SectorDistance(int passedCheckpoints, Vector2 position)
+    {
+        // Projeta apenas no trecho válido para não trocar de curva nem ganhar
+        // posições por estar perto da chegada em outra parte do circuito.
+        var points = sectors[passedCheckpoints];
+        float bestDistance = float.PositiveInfinity;
+        float length = 0f;
+        float progress = 0f;
+        for (int i = 1; i < points.Count; i++)
+        {
+            Vector2 start = points[i - 1];
+            Vector2 edge = points[i] - start;
+            float t = Math.Clamp(Vector2.Dot(position - start, edge) / edge.LengthSquared(), 0f, 1f);
+            float distance = Vector2.DistanceSquared(position, start + edge * t);
+            float meters = edge.Length();
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                progress = length + meters * t;
+            }
+            length += meters;
+        }
+
+        return progress;
     }
 
     private void AddCorner(Vector2 previous, Vector2 point, Vector2 next, float radius)

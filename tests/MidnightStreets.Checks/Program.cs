@@ -190,7 +190,7 @@ Check(MathF.Abs(reset.AngleRadians + MathF.PI / 2f) < 0.001f,
 
 Console.WriteLine($"Colisões e resposta a impactos verificadas nas {track.Walls.Length} paredes do circuito.");
 
-static void Cross(RaceManager race, Checkpoint gate, bool reversing = false)
+static void Cross(RaceProgress race, Checkpoint gate, bool reversing = false)
 {
     Vector2 heading = reversing ? -gate.Direction : gate.Direction;
     race.Update(gate.Center - gate.Direction, gate.Center + gate.Direction, heading, 0.1);
@@ -205,7 +205,7 @@ Check(!line.TryCross(new(1, 0), new(-1, 0), out _), "Passagem na contramão");
 Check(!line.TryCross(Vector2.Zero, Vector2.Zero, out _)
     && !line.TryCross(Vector2.Zero, Vector2.UnitX, out _), "Passagem repetida sobre a linha");
 
-var race = new RaceManager(track);
+var race = new RaceProgress(track);
 var startLine = track.StartLine;
 var gates = track.Checkpoints;
 Check(gates.Count == 8, "O Drift Yard deve ter um checkpoint por curva");
@@ -279,7 +279,7 @@ static void CheckOpponent(Track circuit)
     const float dt = 1f / 60f;
     var rival = new TestCar(circuit.Walls);
     var pilot = new OpponentDriver(circuit);
-    var progress = new RaceManager(circuit);
+    var progress = new RaceProgress(circuit);
     Vector2 grid = circuit.GridPosition(1);
     Check(Vector2.Dot(grid - circuit.SpawnPosition, circuit.StartDirection) < -TestCar.SizeMeters.X,
         "A segunda vaga deve ficar atrás da primeira");
@@ -440,13 +440,28 @@ for (int step = 0; step < 180; step++)
 }
 Check(queue.Cars[3].PositionMeters.X > 4f, "O último carro não conseguiu esterçar para sair da fila");
 
+static void StartRace(RaceManager session)
+{
+    Check(session.Phase == RacePhase.Ready && session.Result == null && session.Player.TotalSeconds == 0,
+        "A corrida deve iniciar no grid com o tempo zerado");
+    session.StartCountdown();
+    for (int i = 0; i < 180; i++)
+    {
+        Check(session.Phase == RacePhase.Countdown && session.Countdown == 3 - i / 60,
+            "A contagem deve exibir cada número por um segundo");
+        session.AdvanceCountdown();
+    }
+    Check(session.Phase == RacePhase.Racing && session.Countdown == 0 && session.Player.TotalSeconds == 0,
+        "O relógio da corrida incluiu a contagem regressiva");
+}
+
 static void CheckTraffic(Track circuit)
 {
     const float dt = 1f / 60f;
     var cars = Enumerable.Range(0, 4).Select(_ => new TestCar(circuit.Walls)).ToArray();
     var world = new GameWorld(cars);
     OpponentDriver[] pilots = [new(circuit), new(circuit, 0.96f, 1.6f), new(circuit, 0.92f, -1.6f)];
-    var races = pilots.Select(_ => new RaceManager(circuit)).ToArray();
+    var session = new RaceManager(circuit, cars.Length);
     for (int i = 0; i < cars.Length; i++)
     {
         cars[i].PlaceAt(circuit.GridPosition(i), circuit.SpawnAngleRadians);
@@ -462,40 +477,31 @@ static void CheckTraffic(Track circuit)
     }
 
     // O jogador para na reta. Os três rivais precisam desviar e terminar.
+    StartRace(session);
     Vector2 obstacle = circuit.StartLineCenter + circuit.StartDirection * 14f;
     cars[0].PlaceAt(obstacle, circuit.SpawnAngleRadians);
-    var previous = new Vector2[pilots.Length];
-    int remaining = pilots.Length;
-    for (int step = 0; step < 90 * 60 && remaining > 0; step++)
+    var previous = new Vector2[cars.Length];
+    previous[0] = obstacle;
+    for (int step = 0; step < 90 * 60 && !session.Standings[2].FinishSeconds.HasValue; step++)
     {
         for (int i = 0; i < pilots.Length; i++)
         {
             TestCar rival = cars[i + 1];
             if (rival.IsActive)
             {
-                previous[i] = rival.PositionMeters;
+                previous[i + 1] = rival.PositionMeters;
                 pilots[i].UpdateControls(rival, dt, world.Cars);
-                Check(previous[i] == rival.PositionMeters, "Foi necessário reposicionar o rival para contornar o jogador");
+                Check(previous[i + 1] == rival.PositionMeters, "Foi necessário reposicionar o rival para contornar o jogador");
             }
         }
         world.Update(dt);
         CheckSeparation(world.Cars);
-        for (int i = 0; i < pilots.Length; i++)
-        {
-            TestCar rival = cars[i + 1];
-            if (!rival.IsActive)
-            {
-                continue;
-            }
-            races[i].Update(previous[i], rival.PositionMeters, rival.Hitbox.Forward, dt);
-            if (races[i].IsFinished)
-            {
-                remaining--;
-                rival.LeaveTrack();
-            }
-        }
+        session.Update(previous, world.Cars);
     }
-    Check(remaining == 0, "Os três rivais devem completar três voltas com o jogador parado na reta");
+    Check(cars.Skip(1).All(c => !c.IsActive) && session.Standings[2].FinishSeconds.HasValue,
+        "Os três rivais devem completar três voltas com o jogador parado na reta");
+    Check(session.PlayerPosition == 4 && session.Result == null && session.Phase == RacePhase.Racing,
+        "A chegada dos rivais deve manter o jogador na prova em quarto lugar");
     Check(cars[0].PositionMeters == obstacle, "O jogador parado foi arrastado pelos rivais");
 
     cars[0].PlaceAt(cars[1].PositionMeters, cars[1].AngleRadians);
@@ -510,3 +516,130 @@ static void CheckTraffic(Track circuit)
 
 CheckTraffic(track);
 Console.WriteLine("Impacto em fila, grid, três rivais em pista, chegada e retorno dos carros verificados.");
+
+static void CheckRaceOrder(Track circuit)
+{
+    var cars = Enumerable.Range(0, 4).Select(_ => new TestCar()).ToArray();
+    var session = new RaceManager(circuit, cars.Length);
+    var previous = new Vector2[cars.Length];
+    Checkpoint start = circuit.StartLine;
+
+    // Isola a cronometragem da física para controlar a fração exata do cruzamento.
+    void Pass(int slot, Checkpoint gate, float fraction = 0.5f)
+    {
+        previous[slot] = gate.Center - gate.Direction * fraction;
+        cars[slot].PlaceAt(gate.Center + gate.Direction * (1f - fraction),
+            MathF.Atan2(gate.Direction.Y, gate.Direction.X));
+    }
+
+    void PassTogether(Checkpoint gate)
+    {
+        for (int i = 0; i < cars.Length; i++)
+        {
+            Pass(i, gate);
+        }
+        session.Update(previous, cars);
+    }
+
+    PassTogether(start);
+    session.StartCountdown();
+    PassTogether(start);
+    Check(!session.Player.HasStarted && session.Player.TotalSeconds == 0, "A passagem antes do sinal foi aceita");
+    session.Abort();
+    PassTogether(start);
+    Check(session.Phase == RacePhase.Aborted && session.Result == null, "O abandono gerou resultado");
+    session.Reset();
+    StartRace(session);
+
+    PassTogether(start);
+    Check(session.PlayerPosition == 1 && session.Standings[3].GridIndex == 3,
+        "Um empate antes da chegada deve respeitar a ordem do grid");
+    for (int i = 0; i < cars.Length; i++)
+    {
+        previous[i] = cars[i].PositionMeters;
+        cars[i].PlaceAt(start.Center + (i + 1) * 3f * start.Direction, circuit.SpawnAngleRadians);
+    }
+    session.Update(previous, cars);
+    Check(session.PlayerPosition == 4 && session.Standings[0].GridIndex == 3,
+        "A ultrapassagem dentro do mesmo trecho não mudou a classificação");
+    for (int i = 0; i < cars.Length; i++)
+    {
+        previous[i] = cars[i].PositionMeters;
+    }
+    Pass(0, circuit.Checkpoints[0]);
+    Pass(3, circuit.Checkpoints[1]);
+    session.Update(previous, cars);
+    Check(session.PlayerPosition == 1 && session.Player.PassedCheckpoints == 1,
+        "O checkpoint ignorado pelo rival valeu mais que a sequência válida");
+    session.Abort();
+    double stopped = session.Player.TotalSeconds;
+    PassTogether(start);
+    Check(session.Result == null && session.Player.TotalSeconds == stopped, "A corrida continuou após o abandono");
+
+    session.Reset();
+    StartRace(session);
+    Pass(0, start, 0.9f);
+    Pass(1, start, 0.1f);
+    Pass(2, start);
+    Pass(3, start);
+    session.Update(previous, cars);
+    for (int lap = 1; lap <= RaceManager.TotalLaps; lap++)
+    {
+        foreach (Checkpoint checkpoint in circuit.Checkpoints)
+        {
+            PassTogether(checkpoint);
+        }
+        if (lap < RaceManager.TotalLaps)
+        {
+            PassTogether(start);
+        }
+    }
+
+    // O jogador foi o último a sair da faixa e fez voltas mais rápidas,
+    // mas o rival 1 chegou primeiro. Os rivais 1 e 2 empatam no sinal final.
+    Pass(0, start, 0.75f);
+    Pass(1, start, 0.25f);
+    Pass(2, start, 0.25f);
+    previous[3] = cars[3].PositionMeters;
+    double before = session.Player.TotalSeconds;
+    session.Update(previous, cars);
+    RaceResult snapshot = session.Result ?? throw new InvalidOperationException("A chegada não gerou resultado");
+    Check(session.Phase == RacePhase.Finished && snapshot.Position == 3
+        && snapshot.Standings.Select(s => s.GridIndex).SequenceEqual(new[] { 1, 2, 0, 3 })
+        && snapshot.Standings[3].FinishSeconds == null, "Ordem de chegada, empate ou tempo pendente incorreto");
+    Check(Math.Abs(snapshot.TotalSeconds - before - 0.75 * RaceManager.StepSeconds) < 0.000001,
+        "A classificação usou o tempo desde a faixa ou arredondou a chegada");
+    PassTogether(start);
+    session.Abort();
+    Check(ReferenceEquals(snapshot, session.Result), "O resultado foi emitido duas vezes ou apagado após a chegada");
+    session.Reset();
+    Check(session.Phase == RacePhase.Ready && session.Result == null && session.PlayerPosition == 1
+        && session.Player.TotalSeconds == 0 && session.Player.PassedCheckpoints == 0
+        && session.Standings.ToArray().All(s => s.FinishSeconds == null && s.CompletedLaps == 0)
+        && snapshot.Standings[0].FinishSeconds.HasValue, "O reset preservou progresso ou alterou o resultado anterior");
+}
+
+CheckRaceOrder(track);
+Console.WriteLine("Contagem, ultrapassagem, abandono, desempate, resultado único e reinício verificados.");
+
+// Compara a projeção usada pela classificação com o comprimento percorrido
+// pelo centro de cada curva, sem calcular os trechos a partir dos próprios resultados.
+int sector = 0;
+float along = 0f;
+Vector2 lastPoint = startLine.Center;
+for (int i = 1; i <= sections; i++)
+{
+    Vector2 pointOnTrack = Middle(startSection + i);
+    along += Vector2.Distance(lastPoint, pointOnTrack);
+    Check(MathF.Abs(track.SectorDistance(sector, pointOnTrack) - along) < 0.001f,
+        $"Distância incorreta na curva do trecho {sector}");
+    if (sector < gates.Count && pointOnTrack == gates[sector].Center)
+    {
+        sector++;
+        along = 0f;
+    }
+    lastPoint = pointOnTrack;
+}
+along += Vector2.Distance(lastPoint, startLine.Center);
+Check(sector == gates.Count && MathF.Abs(track.SectorDistance(sector, startLine.Center) - along) < 0.001f,
+    "O trecho final não termina na faixa de chegada");

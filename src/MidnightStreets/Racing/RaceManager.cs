@@ -1,67 +1,128 @@
 using System.Numerics;
+using MidnightStreets.Vehicles;
 
 namespace MidnightStreets.Racing;
 
-internal sealed class RaceManager(Track track)
+internal enum RacePhase { Ready, Countdown, Racing, Finished, Aborted }
+
+internal sealed class RaceManager
 {
     public const int TotalLaps = 3;
+    private const int StepsPerSecond = 60;
+    public const double StepSeconds = 1.0 / StepsPerSecond;
+    private readonly Track track;
+    private readonly RaceProgress[] progress;
+    private readonly RaceStanding[] standings;
+    private int countdownSteps;
 
-    public bool HasStarted { get; private set; }
-    public int CompletedLaps { get; private set; }
-    public int PassedCheckpoints { get; private set; }
-    public double ElapsedSeconds { get; private set; }
-    public bool IsFinished => CompletedLaps == TotalLaps;
-    public int CurrentLap => Math.Min(CompletedLaps + 1, TotalLaps);
+    public RacePhase Phase { get; private set; }
+    public int Countdown => (countdownSteps + StepsPerSecond - 1) / StepsPerSecond;
+    public RaceProgress Player => progress[0];
+    public int PlayerPosition { get; private set; }
+    public ReadOnlySpan<RaceStanding> Standings => standings;
+    public RaceResult? Result { get; private set; }
+
+    public RaceManager(Track track, int carCount)
+    {
+        this.track = track;
+        progress = new RaceProgress[carCount];
+        standings = new RaceStanding[carCount];
+        for (int i = 0; i < carCount; i++)
+        {
+            progress[i] = new RaceProgress(track);
+        }
+        Reset();
+    }
 
     public void Reset()
     {
-        HasStarted = false;
-        CompletedLaps = 0;
-        PassedCheckpoints = 0;
-        ElapsedSeconds = 0;
+        Phase = RacePhase.Ready;
+        countdownSteps = 0;
+        PlayerPosition = 1;
+        Result = null;
+        for (int i = 0; i < progress.Length; i++)
+        {
+            progress[i].Reset();
+            standings[i] = GetStanding(i, track.GridPosition(i));
+        }
     }
 
-    public void Update(Vector2 previous, Vector2 current, Vector2 carForward, double deltaSeconds)
+    public void StartCountdown()
     {
-        if (IsFinished || deltaSeconds <= 0)
+        if (Phase == RacePhase.Ready)
+        {
+            Phase = RacePhase.Countdown;
+            countdownSteps = 3 * StepsPerSecond;
+        }
+    }
+
+    public void AdvanceCountdown()
+    {
+        if (Phase != RacePhase.Countdown)
         {
             return;
         }
 
-        // O deslocamento identifica uma passagem de ré mesmo que o carro
-        // termine a frenagem com velocidade zero no mesmo passo.
-        bool movingForward = Vector2.Dot(current - previous, carForward) > 0f;
-        if (movingForward && track.StartLine.TryCross(previous, current, out float fraction))
+        countdownSteps--;
+        if (countdownSteps == 0)
         {
-            if (!HasStarted)
-            {
-                HasStarted = true;
-                ElapsedSeconds = (1.0 - fraction) * deltaSeconds;
-                return;
-            }
+            Phase = RacePhase.Racing;
+        }
+    }
 
-            if (PassedCheckpoints == track.Checkpoints.Count)
+    public void Abort()
+    {
+        if (Phase is RacePhase.Countdown or RacePhase.Racing)
+        {
+            Phase = RacePhase.Aborted;
+            countdownSteps = 0;
+        }
+    }
+
+    // Recebe as posições já corrigidas pela física, na ordem das vagas.
+    public void Update(ReadOnlySpan<Vector2> previous, ReadOnlySpan<TestCar> cars)
+    {
+        if (Phase != RacePhase.Racing)
+        {
+            return;
+        }
+
+        for (int i = 0; i < progress.Length; i++)
+        {
+            TestCar car = cars[i];
+            RaceProgress driver = progress[i];
+            if (!driver.IsFinished)
             {
-                CompletedLaps++;
-                if (IsFinished)
+                driver.Update(previous[i], car.PositionMeters, car.Hitbox.Forward, StepSeconds);
+                if (i != 0 && driver.IsFinished)
                 {
-                    ElapsedSeconds += fraction * deltaSeconds;
-                    return;
+                    car.LeaveTrack();
                 }
             }
-
-            // Uma passagem antecipada pela largada descarta a sequência incompleta.
-            PassedCheckpoints = 0;
-        }
-        else if (HasStarted && movingForward && PassedCheckpoints < track.Checkpoints.Count
-            && track.Checkpoints[PassedCheckpoints].TryCross(previous, current, out _))
-        {
-            PassedCheckpoints++;
+            standings[i] = GetStanding(i, car.PositionMeters);
         }
 
-        if (HasStarted)
+        // Processa todos antes de fechar o resultado. Duas chegadas no mesmo
+        // passo podem ocorrer em ordem diferente daquela das vagas.
+        Array.Sort(standings);
+        PlayerPosition = Array.FindIndex(standings, static entry => entry.GridIndex == 0) + 1;
+
+        if (Player.IsFinished)
         {
-            ElapsedSeconds += deltaSeconds;
+            Phase = RacePhase.Finished;
+            Result = new RaceResult(PlayerPosition, Player.TotalSeconds, Array.AsReadOnly(standings.ToArray()));
         }
+    }
+
+    private RaceStanding GetStanding(int index, Vector2 position)
+    {
+        RaceProgress driver = progress[index];
+        // Antes da primeira passagem, a distância negativa ordena as vagas
+        // e mantém qualquer piloto com largada validada à frente.
+        float distance = driver.HasStarted
+            ? track.SectorDistance(driver.PassedCheckpoints, position)
+            : MathF.Min(-0.001f, Vector2.Dot(position - track.StartLineCenter, track.StartDirection));
+        return new RaceStanding(index, driver.CompletedLaps, driver.PassedCheckpoints,
+            (int)MathF.Round(distance * 1000f), driver.IsFinished ? driver.TotalSeconds : null);
     }
 }
