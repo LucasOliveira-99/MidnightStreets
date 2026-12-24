@@ -19,6 +19,11 @@ static void Check(bool condition, string message)
     }
 }
 
+CoreChecks.CheckWorld();
+CoreChecks.CheckPedals();
+CoreChecks.CheckDrift();
+Console.WriteLine("Coleção de objetos, pedais e ré verificados. Drift comparado a 30, 60 e 120 FPS simulados.");
+
 static OrientedBox CarAt(float x, float y, float angle = 0f)
     => new(new Vector2(x, y), TestCar.SizeMeters, angle);
 
@@ -462,12 +467,14 @@ static void StartRace(RaceManager session)
         "O relógio da corrida incluiu a contagem regressiva");
 }
 
-static void CheckTraffic(Track circuit)
+static void CheckTraffic(Track circuit, bool drivePlayer)
 {
-    const float dt = 1f / 60f;
+    const float dt = (float)RaceManager.StepSeconds;
     var cars = Enumerable.Range(0, 4).Select(_ => new TestCar(circuit.Walls)).ToArray();
     var world = new GameWorld(cars);
-    OpponentDriver[] pilots = [new(circuit), new(circuit, 0.96f, 1.6f), new(circuit, 0.92f, -1.6f)];
+    // Na corrida completa, um piloto de teste fornece apenas os comandos da vaga zero.
+    OpponentDriver[] pilots = [new(circuit), new(circuit), new(circuit, 0.96f, 1.6f), new(circuit, 0.92f, -1.6f)];
+    int firstDriver = drivePlayer ? 0 : 1;
     var session = new RaceManager(circuit, cars.Length);
     for (int i = 0; i < cars.Length; i++)
     {
@@ -478,33 +485,57 @@ static void CheckTraffic(Track circuit)
         }
     }
     CheckSeparation(cars);
-    for (int i = 0; i < pilots.Length; i++)
+    for (int i = firstDriver; i < pilots.Length; i++)
     {
-        pilots[i].Reset(cars[i + 1].PositionMeters);
+        pilots[i].Reset(cars[i].PositionMeters);
     }
 
-    // O jogador para na reta. Os três rivais precisam desviar e terminar.
     StartRace(session);
     Vector2 obstacle = circuit.StartLineCenter + circuit.StartDirection * 14f;
-    cars[0].PlaceAt(obstacle, circuit.SpawnAngleRadians);
-    var previous = new Vector2[cars.Length];
-    previous[0] = obstacle;
-    for (int step = 0; step < 90 * 60 && !session.Standings[2].FinishSeconds.HasValue; step++)
+    if (!drivePlayer)
     {
-        for (int i = 0; i < pilots.Length; i++)
+        cars[0].PlaceAt(obstacle, circuit.SpawnAngleRadians);
+    }
+    var previous = new Vector2[cars.Length];
+    int crossings = 0;
+    for (int step = 0; step < 90 * 60; step++)
+    {
+        for (int i = 0; i < cars.Length; i++)
         {
-            TestCar rival = cars[i + 1];
-            if (rival.IsActive)
+            previous[i] = cars[i].PositionMeters;
+            if (i >= firstDriver && cars[i].IsActive)
             {
-                previous[i + 1] = rival.PositionMeters;
-                pilots[i].UpdateControls(rival, dt, world.Cars);
-                Check(previous[i + 1] == rival.PositionMeters, "Foi necessário reposicionar o rival para contornar o jogador");
+                pilots[i].UpdateControls(cars[i], dt, world.Cars);
+                Check(previous[i] == cars[i].PositionMeters, $"O piloto da vaga {i} precisou de reposicionamento");
             }
         }
         world.Update(dt);
         CheckSeparation(world.Cars);
+        int passed = session.Player.PassedCheckpoints;
         session.Update(previous, world.Cars);
+        if (session.Player.PassedCheckpoints > passed)
+        {
+            crossings++;
+        }
+        if (session.Result != null || (!drivePlayer && session.Standings[2].FinishSeconds.HasValue))
+        {
+            break;
+        }
     }
+
+    if (drivePlayer)
+    {
+        RaceResult result = session.Result ?? throw new InvalidOperationException("O jogador não completou a corrida");
+        Check(session.Phase == RacePhase.Finished && session.Player.CompletedLaps == RaceManager.TotalLaps
+            && crossings == circuit.Checkpoints.Count * RaceManager.TotalLaps, "Chegada sem todos os checkpoints");
+        Check(result.TotalSeconds > 0 && result.Standings.Count == cars.Length
+            && result.Standings[result.Position - 1].GridIndex == 0
+            && result.Standings[result.Position - 1].FinishSeconds == result.TotalSeconds,
+            "A posição ou o tempo do jogador diverge da classificação");
+        Console.WriteLine($"Corrida simulada com {cars.Length} carros, {crossings} checkpoints e chegada em {result.TotalSeconds:F3} s.");
+        return;
+    }
+
     Check(cars.Skip(1).All(c => !c.IsActive) && session.Standings[2].FinishSeconds.HasValue,
         "Os três rivais devem completar três voltas com o jogador parado na reta");
     Check(session.PlayerPosition == 4 && session.Result == null && session.Phase == RacePhase.Racing,
@@ -521,7 +552,8 @@ static void CheckTraffic(Track circuit)
     }
 }
 
-CheckTraffic(track);
+CheckTraffic(track, drivePlayer: false);
+CheckTraffic(track, drivePlayer: true);
 Console.WriteLine("Impacto em fila, grid, três rivais em pista, chegada e retorno dos carros verificados.");
 
 static void CheckRaceOrder(Track circuit)
