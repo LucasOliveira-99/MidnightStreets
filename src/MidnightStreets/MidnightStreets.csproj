@@ -10,6 +10,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MidnightStreets.Checks" />
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
+    <None Include="../../assets/cars/**/*" Link="assets/cars/%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

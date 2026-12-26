@@ -1,4 +1,4 @@
-# Arquitetura do primeiro trimestre
+# Arquitetura do Midnight Streets
 
 O protótipo executa uma corrida no Drift Yard com um jogador, três adversários e três voltas. A cena coordena a prova. O mundo movimenta os objetos. O gerenciador da corrida recebe as posições após as colisões e calcula a classificação.
 
@@ -9,6 +9,8 @@ O protótipo executa uma corrida no Drift Yard com um jogador, três adversário
 ```mermaid
 classDiagram
     GameManager --> GameScene : atualiza e desenha
+    GameManager *-- AssetManager
+    TestScene --> AssetManager : carrega texturas
     GameScene <|-- TestScene
     TestScene *-- GameWorld
     TestScene *-- Track
@@ -22,6 +24,7 @@ classDiagram
     TestCar --> VehiclePhysics : calcula movimento
     TestCar --> CollisionSystem : resolve paredes
     TestCar --> VehicleRenderer : desenha
+    VehicleRenderer --> VehicleSprite
     RaceManager --> Track
     RaceManager *-- RaceProgress
     RaceManager --> RaceResult : registra chegada
@@ -43,6 +46,16 @@ O diagrama mostra as relações principais. As setas com triângulo apontam para
 `GameObject` fornece posição, ângulo, estado ativo e os métodos abstratos `Update` e `Draw`. O mundo chama esses métodos sem escolher o tipo concreto de cada objeto. Para as colisões entre veículos, ele separa uma vez os carros com `OfType<TestCar>()` e expõe a sequência como `ReadOnlySpan<TestCar>`. A composição do grid é fixa durante a prova.
 
 A vaga zero identifica o jogador. Cada `Rival` associa um carro a um controlador. Os quatro usam a mesma classe e as mesmas regras físicas. Um rival que termina sai da simulação por `LeaveTrack()`, preservando o índice e o tempo na classificação. O reinício reativa os carros nas vagas originais.
+
+## Sprites na corrida
+
+Depois de abrir a janela, `GameManager` cria o [AssetManager](../src/MidnightStreets/Rendering/AssetManager.cs) e chama `TestScene.LoadAssets` uma vez. O gerenciador guarda cada textura pelo caminho relativo a `assets/`, usa filtragem por ponto para preservar a pixel art e libera as texturas antes de fechar a janela. O reinício com R conserva os recursos.
+
+A cena consulta a [ficha de série](../src/MidnightStreets/Vehicles/StockSheet.cs) pelo identificador do carro. A ordem do grid é `hatch_03` (jogador), `coupe_01`, `hatch_02` e `hatch_01`. A posição de cada piloto na tabela muda durante a prova. O índice da vaga mantém a miniatura associada ao piloto certo, inclusive no resultado.
+
+Cada [VehicleSprite](../src/MidnightStreets/Rendering/VehicleRenderer.cs) representa um PNG de 64 × 128 px com a frente para cima. O desenho acrescenta 90° ao ângulo da simulação e escala a imagem e o pivô (32, 64) juntos. O comprimento opaco de 122 px representa 4 m, ou 48 px na pista. A escala é `48 / 122`. Os espelhos e a sombra são detalhes visuais. As dimensões físicas continuam em `TestCar.SizeMeters`.
+
+Se faltar um PNG ou a textura falhar, a cena registra o problema no terminal e desenha aquele carro com a geometria original. Se a ficha inteira falhar, o mesmo recurso vale para o grid completo. O jogo procura os arquivos ao lado do executável, independentemente da pasta de execução.
 
 ## Movimento e colisões
 
@@ -77,6 +90,6 @@ Os nomes abaixo identificam responsabilidades previstas na proposta. A equipe de
 | --- | --- | --- |
 | Cenas | `GameManager`, `GameScene` e `TestScene` executam uma única prova e desenham o resultado. | `RaceScene`, `GarageScene`, `MenuScene` e `ResultScene` para navegação entre telas. |
 | Veículos | `TestCar` recebe os comandos do teclado ou de um `OpponentDriver`. | `Vehicle` e `VehicleStats` para o catálogo. `PlayerCar` e `OpponentCar` são opções se surgirem comportamentos distintos. |
-| Arte e áudio | [AssetPreview](../tests/MidnightStreets.Checks/AssetPreview.cs) carrega texturas ao abrir, reproduz um áudio por vez e libera os recursos ao sair. | `AssetManager` para reutilizar texturas, `VehicleAppearance` para pintura e peças, `AudioManager` para sons e volume. |
+| Arte e áudio | A corrida e a [prévia](../tests/MidnightStreets.Checks/AssetPreview.cs) usam `AssetManager` e `VehicleSprite`. A prévia reproduz um áudio por vez. | `VehicleAppearance` para pintura e peças, `AudioManager` para sons e volume. |
 | Garagem e campanha | A prova produz um resultado em memória. | `PlayerProfile`, `Shop`, `Upgrade` e `Championship` para saldo, compras, melhorias, pontos e desbloqueios. |
 | Persistência | R restaura o grid e limpa o resultado atual. | `SaveManager` e `Leaderboard` para recuperar perfil, peças e ranking local. |

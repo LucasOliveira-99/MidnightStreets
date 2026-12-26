@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using MidnightStreets.Core;
 using MidnightStreets.Physics;
 using MidnightStreets.Racing;
@@ -16,6 +17,9 @@ internal sealed class TestScene : GameScene
     private static readonly Color Pink = new(255, 95, 153, 255);
     private static readonly Color Violet = new(188, 137, 255, 255);
     private static readonly Color White = new(240, 243, 255, 255);
+
+    // A vaga define o visual até a seleção de modelos. Os atributos permanecem iguais.
+    internal static IReadOnlyList<string> GridSprites { get; } = ["hatch_03", "coupe_01", "hatch_02", "hatch_01"];
 
     private sealed record Rival(TestCar Car, OpponentDriver Driver);
 
@@ -38,13 +42,45 @@ internal sealed class TestScene : GameScene
 
         rivals =
         [
-            CreateRival(Violet, 1f, 0f),
-            CreateRival(Cyan, 0.96f, 1.6f),
-            CreateRival(Pink, 0.92f, -1.6f)
+            CreateRival(new Color(140, 164, 255, 255), 1f, 0f),
+            CreateRival(new Color(117, 203, 249, 255), 0.96f, 1.6f),
+            CreateRival(new Color(253, 134, 92, 255), 0.92f, -1.6f)
         ];
         world = new GameWorld([car, .. rivals.Select(r => r.Car)]);
         race = new RaceManager(track, world.Cars.Length);
         ReturnToStart();
+    }
+
+    public override void LoadAssets(AssetManager assets)
+    {
+        // Uma cena reaberta não pode conservar texturas da janela anterior.
+        foreach (TestCar vehicle in world.Cars)
+        {
+            vehicle.Sprite = null;
+        }
+
+        StockSheet sheet;
+        try
+        {
+            sheet = StockSheet.Load();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            Console.Error.WriteLine($"Falha ao ler cars/stock.json. Usando carros geométricos. {error.Message}");
+            return;
+        }
+
+        for (int i = 0; i < world.Cars.Length; i++)
+        {
+            try
+            {
+                world.Cars[i].Sprite = VehicleSprite.Load(assets, sheet, GridSprites[i]);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Console.Error.WriteLine($"Usando carro geométrico para {GridSprites[i]}. {error.Message}");
+            }
+        }
     }
 
     private void ReturnToStart()
@@ -320,14 +356,15 @@ internal sealed class TestScene : GameScene
         {
             RaceStanding entry = race.Standings[i];
             int row = y + 48 + 34 * i;
-            Color paint = world.Cars[entry.GridIndex].Paint;
+            TestCar vehicle = world.Cars[entry.GridIndex];
+            Color paint = vehicle.Paint;
             if (entry.GridIndex == 0)
             {
                 Raylib.DrawRectangle(x, row - 6, 250, 32, new Color(56, 43, 39, 255));
                 Raylib.DrawRectangle(x, row - 6, 4, 32, paint);
             }
             Raylib.DrawText((i + 1).ToString(), x + 16, row, 20, White);
-            VehicleRenderer.Draw(new(x + 51, row + 10), TestCar.SizeMeters, 0f, 7f, paint);
+            vehicle.DrawIcon(new(x + 51, row + 10), 7f);
             Raylib.DrawText(DriverName(entry.GridIndex), x + 76, row, 20, paint);
             string status = entry.FinishSeconds.HasValue ? "FIM" : $"{entry.CurrentLap}/{RaceManager.TotalLaps}";
             DrawCentered(status, x + 204, row, 20, White);
@@ -368,7 +405,8 @@ internal sealed class TestScene : GameScene
         {
             RaceStanding entry = result.Standings[i];
             int row = y - 20 + 42 * i;
-            Color paint = world.Cars[entry.GridIndex].Paint;
+            TestCar vehicle = world.Cars[entry.GridIndex];
+            Color paint = vehicle.Paint;
             if (entry.GridIndex == 0)
             {
                 Raylib.DrawRectangle(left + 20, row - 8, 512, 36, new Color(56, 43, 39, 255));
@@ -376,7 +414,7 @@ internal sealed class TestScene : GameScene
             }
 
             Raylib.DrawText((i + 1).ToString(), left + 42, row, 20, White);
-            VehicleRenderer.Draw(new(left + 98, row + 10), TestCar.SizeMeters, 0f, 10f, paint);
+            vehicle.DrawIcon(new(left + 98, row + 10), 10f);
             Raylib.DrawText(DriverName(entry.GridIndex), left + 148, row, 20, paint);
             string status = entry.FinishSeconds is double time ? FormatTime(time) : $"VOLTA {entry.CurrentLap}/{RaceManager.TotalLaps}";
             Raylib.DrawText(status, x + 232 - Raylib.MeasureText(status, 20), row, 20, White);

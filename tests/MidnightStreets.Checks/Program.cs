@@ -11,6 +11,12 @@ if (args is ["--assets"])
     return;
 }
 
+if (args is ["--sprites"])
+{
+    SpriteChecks.Run(AssetChecks.Load());
+    return;
+}
+
 static void Check(bool condition, string message)
 {
     if (!condition)

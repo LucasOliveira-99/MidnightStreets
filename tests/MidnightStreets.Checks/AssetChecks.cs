@@ -1,16 +1,7 @@
-using System.Text.Json;
 using MidnightStreets.Rendering;
+using MidnightStreets.Scenes;
+using MidnightStreets.Vehicles;
 using Raylib_cs;
-
-internal sealed record StockCar(string Id, string Reference, string Sprite, double ZeroTo60MphSeconds,
-    double ZeroTo100MphSeconds, int TopSpeedMph, int TopSpeedKmh)
-{
-    public string TopSpeed(UnitSystem units)
-        => units == UnitSystem.Metric ? $"{TopSpeedKmh} km/h" : $"{TopSpeedMph} mph";
-}
-
-internal sealed record StockSheet(int SchemaVersion, int CanvasWidth, int CanvasHeight,
-    int PivotX, int PivotY, int RotationOffsetDegrees, StockCar[] Cars);
 
 internal static class AssetChecks
 {
@@ -21,24 +12,14 @@ internal static class AssetChecks
         ("go", "Largada", false), ("night_shift", "Música", true)
     ];
 
-    public static string FilePath(string relative)
-    {
-        string path = Path.Combine(AppContext.BaseDirectory, "assets", relative);
-        return File.Exists(path) ? path : throw new FileNotFoundException($"Recurso ausente: {relative}", path);
-    }
-
     public static StockSheet Load()
     {
         Raylib.SetTraceLogLevel(TraceLogLevel.Warning);
-        string data = File.ReadAllText(FilePath("cars/stock.json"));
-        var sheet = JsonSerializer.Deserialize<StockSheet>(data, JsonSerializerOptions.Web);
-        if (sheet is not
-            {
-                SchemaVersion: 1, CanvasWidth: 64, CanvasHeight: 128, PivotX: 32, PivotY: 64,
-                RotationOffsetDegrees: 90, Cars.Length: 4
-            })
+        StockSheet sheet = StockSheet.Load();
+        if (sheet.Cars.Length != 4 || sheet.Cars.Any(car => car == null) || TestScene.GridSprites.Count != 4
+            || !TestScene.GridSprites.ToHashSet().SetEquals(sheet.Cars.Select(car => car.Id)))
         {
-            throw new InvalidDataException("Ficha ou pivô dos carros incompatível com a A14.");
+            throw new InvalidDataException("O grid deve usar os quatro sprites de série.");
         }
 
         var ids = new HashSet<string>();
@@ -71,7 +52,7 @@ internal static class AssetChecks
         CheckFrames("effects/skid.png", 8, 16, 1);
         foreach (var clip in Audio)
         {
-            Wave wave = Raylib.LoadWave(FilePath($"audio/{clip.File}.wav"));
+            Wave wave = Raylib.LoadWave(AssetManager.FilePath($"audio/{clip.File}.wav"));
             try
             {
                 if (!Raylib.IsWaveValid(wave) || wave.SampleRate != 32000 || wave.SampleSize != 16
@@ -90,7 +71,7 @@ internal static class AssetChecks
 
     private static Image LoadImage(string path, int width, int height)
     {
-        Image image = Raylib.LoadImage(FilePath(path));
+        Image image = Raylib.LoadImage(AssetManager.FilePath(path));
         if (!Raylib.IsImageValid(image) || image.Width != width || image.Height != height
             || image.Format != PixelFormat.UncompressedR8G8B8A8)
         {
@@ -124,7 +105,7 @@ internal static class AssetChecks
         }
 
         int length = angle % 180 == 0 ? bottom - top + 1 : right - left + 1;
-        if (length != 122 || left + right + 1 != image.Width || top + bottom + 1 != image.Height)
+        if (length != VehicleSprite.BodyLengthPixels || left + right + 1 != image.Width || top + bottom + 1 != image.Height)
         {
             throw new InvalidDataException($"Carroceria de {id} fora do pivô a {angle}°.");
         }

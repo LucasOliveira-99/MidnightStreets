@@ -1,4 +1,4 @@
-# Demonstração e testes do primeiro trimestre
+# Demonstração e testes do Midnight Streets
 
 [Voltar ao projeto](../README.md) · [Consultar a arquitetura](arquitetura.md)
 
@@ -26,6 +26,18 @@ O segundo comando executa a suíte sem janela. Uma falha interrompe a execução
 | 6. Chegada | Reiniciar, passar pelos oito checkpoints em ordem e cruzar a faixa em cada uma das três voltas. | A chegada do jogador congela a classificação. Quem terminou tem tempo registrado e os demais mostram a volta atual. R permite outra prova. Esc fecha a janela. |
 
 ![F3 no início da primeira volta, com as caixas de colisão, os alvos dos rivais e o primeiro checkpoint](images/drift-yard-f3.png)
+
+## Sprites na pista e na classificação
+
+Com suporte gráfico disponível, execute o teste em janela oculta.
+
+```powershell
+dotnet run --project tests/MidnightStreets.Checks -c Release --no-build -- --sprites
+```
+
+O [teste gráfico](../tests/MidnightStreets.Checks/SpriteChecks.cs) compara os pixels opacos desenhados pelo Raylib com cada PNG rotacionado a 0°, 90°, 180° e 270° em relação à direção inicial da simulação. Ele também confirma que cada caminho reutiliza a mesma textura.
+
+Na corrida, confira com F3 se o hatch amarelo gira em torno do centro da caixa. Deixe os rivais passarem e verifique se as miniaturas acompanham cada piloto na tabela. Reinicie com R e confira se os carros voltam às vagas com os mesmos sprites.
 
 ## Prévia dos recursos
 

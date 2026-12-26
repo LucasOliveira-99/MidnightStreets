@@ -1,3 +1,4 @@
+using MidnightStreets.Rendering;
 using Raylib_cs;
 
 namespace MidnightStreets.Core;
@@ -13,6 +14,9 @@ internal static class GameManager
         try
         {
             Raylib.SetTargetFPS(60);
+            // As texturas só existem enquanto o contexto gráfico está aberto.
+            using var assets = new AssetManager();
+            scene.LoadAssets(assets);
 
             while (!Raylib.WindowShouldClose())
             {

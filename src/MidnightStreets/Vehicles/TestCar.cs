@@ -12,6 +12,7 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
     private Vector2 blockingNormal;
 
     public Color Paint { get; init; } = new(255, 193, 67, 255);
+    public VehicleSprite? Sprite { get; set; }
     public OrientedBox Hitbox => new(PositionMeters, SizeMeters, AngleRadians);
     public VehicleControls Controls { get; set; }
     public float GripLoss { get; private set; }
@@ -101,6 +102,11 @@ internal sealed class TestCar(ReadOnlyMemory<Wall> walls = default) : GameObject
 
     public override void Draw(Vector2 centerPixels, float pixelsPerMeter)
     {
-        VehicleRenderer.Draw(centerPixels, SizeMeters, AngleRadians, pixelsPerMeter, Paint);
+        VehicleRenderer.Draw(centerPixels, SizeMeters, AngleRadians, pixelsPerMeter, Paint, Sprite);
+    }
+
+    public void DrawIcon(Vector2 centerPixels, float pixelsPerMeter)
+    {
+        VehicleRenderer.Draw(centerPixels, SizeMeters, 0f, pixelsPerMeter, Paint, Sprite);
     }
 }

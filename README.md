@@ -1,6 +1,5 @@
 # Midnight Streets
 
-Jogo de corrida arcade 2D com vista superior, desenvolvido em C# e Raylib-cs para a disciplina de Engenharia de Software. No protótipo do primeiro trimestre, você pilota o carro amarelo contra três rivais no circuito noturno Drift Yard.
 
 ![Quatro carros saindo da reta de largada do Drift Yard, com a classificação e o painel de pilotagem](docs/images/drift-yard.png)
 
@@ -33,9 +32,6 @@ Segure **W** para iniciar a contagem e arrancar no sinal verde. Cruze a faixa de
 | R | Recolocar os quatro carros no grid e zerar a prova |
 | Esc | Fechar o jogo |
 
-## Prévia dos carros e do áudio
-
-A corrida usa carrocerias geométricas. Os quatro sprites em pixel art, as animações e os sons estão disponíveis em uma prévia separada.
 
 ```powershell
 dotnet run --project tests/MidnightStreets.Checks -- --assets
@@ -54,7 +50,3 @@ Consulte as [fichas de série](assets/cars/stock.json) para conferir os valores 
 ## Testes
 
 Execute a suíte sem janela para verificar a física, as colisões, os adversários, uma corrida de três voltas e os arquivos da prévia.
-
-```powershell
-dotnet run --project tests/MidnightStreets.Checks
-```
